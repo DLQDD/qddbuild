@@ -2329,6 +2329,237 @@ diff --git a/Sonicove/LXScriptSourceRunner.swift b/Sonicove/LXScriptSourceRunner
          if let cached = cache[key] { return cached }
          guard let runtime = SonicoveLXScriptRuntime(source: source, script: script) else { return nil }
          cache[key] = runtime
+diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
+--- a/Sonicove/LocalMusicSection.swift
++++ b/Sonicove/LocalMusicSection.swift
+@@ -4,12 +4,39 @@
+ // MARK: - 本地音乐库区块（音乐库页面顶部：本机歌单，可新建 / 播放 / 添加歌曲）
+ 
+ struct LocalMusicSection: View {
++    /// 同步歌单可选平台：先按用户在「平台排序」里的手动顺序，再补齐未纳入排序的平台。
++    /// （目前只有网易云 / QQ / 酷狗 / 汽水有账号，酷我 / 咪咕无账号体系，选中后只会提示未登录。）
+     fileprivate enum SyncTarget: String, CaseIterable, Identifiable {
+         case netease = "网易云音乐"
+         case qq = "QQ音乐"
+         case kugou = "酷狗音乐"
++        case kuwo = "酷我音乐"
++        case migu = "咪咕音乐"
++        case qishui = "汽水音乐"
+ 
+         var id: String { rawValue }
++
++        var provider: SearchProvider? {
++            switch self {
++            case .netease: return .netease
++            case .qq: return .qq
++            case .kugou: return .kugou
++            case .kuwo: return .kuwo
++            case .migu: return .migu
++            case .qishui: return .qishui
++            }
++        }
++
++        /// 按用户手动排序排列的全部平台
++        static var orderedAll: [SyncTarget] {
++            let ordered = PlatformPreferenceStore.shared.orderedSearchProviders
++                .compactMap { provider in SyncTarget.allCases.first { $0.provider == provider } }
++            var result = ordered
++            for target in SyncTarget.allCases where !result.contains(target) {
++                result.append(target)
++            }
++            return result
++        }
+     }
+ 
+     @ObservedObject private var store = LocalLibraryStore.shared
+@@ -292,75 +319,105 @@
+         syncMessage = ""
+         var songs: [Song] = []
+         var details: [String] = []
+-        if targets.contains(.netease), let user = auth.user, auth.isLoggedIn {
+-            do {
+-                let lists = try await NetEaseAPI.shared.userPlaylists(uid: user.uid)
+-                let liked = lists.first { list in
+-                    let name = list.name.replacingOccurrences(of: " ", with: "")
+-                    return name.contains("喜欢") || name.contains("我喜欢")
+-                }
+-                if let liked {
+-                    let neteaseSongs = try await NetEaseAPI.shared.playlistTracks(id: liked.id)
+-                    songs.append(contentsOf: neteaseSongs)
+-                    details.append(platformSongCount("网易云", neteaseSongs.count))
++        // 按用户手动排序依次处理（不是 Set 的任意顺序），歌单里的歌曲也按这个顺序排列。
++        let orderedTargets = SyncTarget.orderedAll.filter { targets.contains($0) }
++        for target in orderedTargets {
++            switch target {
++            case .netease:
++                if let user = auth.user, auth.isLoggedIn {
++                    do {
++                        let lists = try await NetEaseAPI.shared.userPlaylists(uid: user.uid)
++                        let liked = lists.first { list in
++                            let name = list.name.replacingOccurrences(of: " ", with: "")
++                            return name.contains("喜欢") || name.contains("我喜欢")
++                        }
++                        if let liked {
++                            let neteaseSongs = try await NetEaseAPI.shared.playlistTracks(id: liked.id)
++                            songs.append(contentsOf: neteaseSongs)
++                            details.append(platformSongCount("网易云", neteaseSongs.count))
++                        } else {
++                            details.append(NSLocalizedString("网易云未找到喜欢歌单", comment: ""))
++                        }
++                    } catch {
++                        SonicoveLogger.shared.log("同步歌单：网易云失败 \(error.localizedDescription)", level: .error)
++                        details.append(NSLocalizedString("网易云请求失败", comment: ""))
++                    }
+                 } else {
+-                    details.append(NSLocalizedString("网易云未找到喜欢歌单", comment: ""))
+-                }
+-            } catch {
+-                SonicoveLogger.shared.log("三平台同步：网易云失败 \(error.localizedDescription)", level: .error)
+-                details.append(NSLocalizedString("网易云请求失败", comment: ""))
+-            }
+-        } else if targets.contains(.netease) {
+-            details.append(NSLocalizedString("网易云未登录", comment: ""))
+-        }
+-        if targets.contains(.netease), !favorites.neteaseFavoriteSongs.isEmpty {
+-            let cachedIDs = Set(songs.filter { $0.source == .netease }.map(\.id))
+-            let cached = favorites.neteaseFavoriteSongs.filter { !cachedIDs.contains($0.id) }
+-            songs.append(contentsOf: cached)
+-            if !cached.isEmpty { details.append(String(format: NSLocalizedString("网易云缓存补充 %d 首", comment: ""), cached.count)) }
+-        }
+-        if targets.contains(.qq), QQMusicAuth.shared.isLoggedIn {
+-            do {
+-                let qqSongs = try await QQMusicAPI.shared.favoriteSongs(limit: 0)
+-                songs.append(contentsOf: qqSongs)
+-                details.append(platformSongCount("QQ音乐", qqSongs.count))
+-            } catch {
+-                SonicoveLogger.shared.log("三平台同步：QQ音乐失败 \(error.localizedDescription)", level: .error)
+-                details.append(NSLocalizedString("QQ音乐请求失败", comment: ""))
+-            }
+-        } else if targets.contains(.qq) {
+-            details.append(NSLocalizedString("QQ音乐未登录", comment: ""))
+-        }
+-        if targets.contains(.kugou), KugouMusicAuth.shared.isLoggedIn {
+-            do {
+-                let lists = try await KugouMusicAPI.shared.userPlaylists()
+-                SonicoveLogger.shared.log("三平台同步：酷狗歌单 \(lists.map(\.name).joined(separator: "|"))", level: .info)
+-                let liked = lists.first { list in
+-                    let name = list.name.replacingOccurrences(of: " ", with: "")
+-                    return name.contains("喜欢") || name.contains("收藏") || name.contains("红心")
+-                }
+-                if let liked {
+-                    let kugouSongs = try await KugouMusicAPI.shared.playlistSongs(playlist: liked)
+-                    songs.append(contentsOf: kugouSongs)
+-                    details.append(platformSongCount("酷狗音乐", kugouSongs.count))
++                    details.append(NSLocalizedString("网易云未登录", comment: ""))
++                }
++                if !favorites.neteaseFavoriteSongs.isEmpty {
++                    let cachedIDs = Set(songs.filter { $0.source == .netease }.map(\.id))
++                    let cached = favorites.neteaseFavoriteSongs.filter { !cachedIDs.contains($0.id) }
++                    songs.append(contentsOf: cached)
++                    if !cached.isEmpty { details.append(String(format: NSLocalizedString("网易云缓存补充 %d 首", comment: ""), cached.count)) }
++                }
++            case .qq:
++                if QQMusicAuth.shared.isLoggedIn {
++                    do {
++                        let qqSongs = try await QQMusicAPI.shared.favoriteSongs(limit: 0)
++                        songs.append(contentsOf: qqSongs)
++                        details.append(platformSongCount("QQ音乐", qqSongs.count))
++                    } catch {
++                        SonicoveLogger.shared.log("同步歌单：QQ音乐失败 \(error.localizedDescription)", level: .error)
++                        details.append(NSLocalizedString("QQ音乐请求失败", comment: ""))
++                    }
+                 } else {
+-                    details.append(NSLocalizedString("酷狗音乐未找到喜欢歌单", comment: ""))
+-                }
+-            } catch {
+-                SonicoveLogger.shared.log("三平台同步：酷狗音乐失败 \(error.localizedDescription)", level: .error)
+-                details.append(NSLocalizedString("酷狗音乐请求失败", comment: ""))
+-            }
+-        } else if targets.contains(.kugou) {
+-            details.append(NSLocalizedString("酷狗音乐未登录", comment: ""))
++                    details.append(NSLocalizedString("QQ音乐未登录", comment: ""))
++                }
++            case .kugou:
++                if KugouMusicAuth.shared.isLoggedIn {
++                    do {
++                        let lists = try await KugouMusicAPI.shared.userPlaylists()
++                        SonicoveLogger.shared.log("同步歌单：酷狗歌单 \(lists.map(\.name).joined(separator: "|"))", level: .info)
++                        let liked = lists.first { list in
++                            let name = list.name.replacingOccurrences(of: " ", with: "")
++                            return name.contains("喜欢") || name.contains("收藏") || name.contains("红心")
++                        }
++                        if let liked {
++                            let kugouSongs = try await KugouMusicAPI.shared.playlistSongs(playlist: liked)
++                            songs.append(contentsOf: kugouSongs)
++                            details.append(platformSongCount("酷狗音乐", kugouSongs.count))
++                        } else {
++                            details.append(NSLocalizedString("酷狗音乐未找到喜欢歌单", comment: ""))
++                        }
++                    } catch {
++                        SonicoveLogger.shared.log("同步歌单：酷狗音乐失败 \(error.localizedDescription)", level: .error)
++                        details.append(NSLocalizedString("酷狗音乐请求失败", comment: ""))
++                    }
++                } else {
++                    details.append(NSLocalizedString("酷狗音乐未登录", comment: ""))
++                }
++            case .qishui:
++                if await QishuiService.isLoggedIn {
++                    do {
++                        let lists = try await QishuiService.userPlaylists()
++                        let liked = lists.first { list in
++                            let name = list.name.replacingOccurrences(of: " ", with: "")
++                            return name.contains("喜欢") || name.contains("收藏") || name.contains("红心")
++                        }
++                        if let liked {
++                            let qishuiSongs = try await QishuiService.playlistSongs(playlistID: liked.qishuiPlaylistID ?? String(liked.id), type: 4)
++                            songs.append(contentsOf: qishuiSongs)
++                            details.append(platformSongCount("汽水音乐", qishuiSongs.count))
++                        } else {
++                            details.append(NSLocalizedString("汽水音乐未找到喜欢歌单", comment: ""))
++                        }
++                    } catch {
++                        SonicoveLogger.shared.log("同步歌单：汽水音乐失败 \(error.localizedDescription)", level: .error)
++                        details.append(NSLocalizedString("汽水音乐请求失败", comment: ""))
++                    }
++                } else {
++                    details.append(NSLocalizedString("汽水音乐未登录", comment: ""))
++                }
++            case .kuwo, .migu:
++                // 酷我 / 咪咕没有账号体系，无法拉取“我喜欢的”
++                details.append(String(format: NSLocalizedString("%@ 无账号，跳过", comment: ""), target.rawValue))
++            }
+         }
+         var unique: [Song] = []
+         var seen = Set<String>()
+         for song in songs where seen.insert(song.identityKey).inserted { unique.append(song) }
+-        let playlistName: String
+-        playlistName = targets
+-            .sorted { $0.rawValue < $1.rawValue }
+-            .map(\.rawValue)
+-            .joined(separator: " + ") + "喜欢"
++        let playlistName = orderedTargets.map(\.rawValue).joined(separator: " + ") + "喜欢"
+         let added = store.syncSongs(unique, intoPlaylistNamed: playlistName)
+         syncing = false
+         syncMessage = details.joined(separator: NSLocalizedString("，", comment: "")) + String(format: NSLocalizedString("；合计 %d 首", comment: ""), unique.count)
+@@ -423,7 +480,7 @@
+         SonicoveNavigationStack {
+             List {
+                 Section {
+-                    ForEach(LocalMusicSection.SyncTarget.allCases) { target in
++                    ForEach(LocalMusicSection.SyncTarget.orderedAll) { target in
+                         Toggle(isOn: Binding(
+                             get: { selectedTargets.contains(target) },
+                             set: { isSelected in
+@@ -466,6 +523,9 @@
+         case .netease: return "music.note"
+         case .qq: return "q.circle"
+         case .kugou: return "dog"
++        case .kuwo: return "dot.radiowaves.left.and.right"
++        case .migu: return "music.quarternote.3"
++        case .qishui: return "drop.fill"
+         }
+     }
+ }
 diff --git a/Sonicove/LockScreenLyricsManager.swift b/Sonicove/LockScreenLyricsManager.swift
 new file mode 100644
 --- /dev/null
@@ -5330,6 +5561,21 @@ diff --git a/Sonicove/QQMusicAPI.swift b/Sonicove/QQMusicAPI.swift
              begin += songlist.count
          }
          return songs
+diff --git a/Sonicove/Qishui/QishuiBridge.swift b/Sonicove/Qishui/QishuiBridge.swift
+--- a/Sonicove/Qishui/QishuiBridge.swift
++++ b/Sonicove/Qishui/QishuiBridge.swift
+@@ -115,6 +115,11 @@
+         return try await api.playlistSongs(reference).map(\.sonicoveSong)
+     }
+ 
++    /// 当前登录账号的歌单列表（同步歌单用）。
++    static func userPlaylists() async throws -> [Playlist] {
++        try await api.userPlaylists().map(\.sonicovePlaylist)
++    }
++
+     // MARK: 搜索
+ 
+     static func searchSongs(keyword: String, limit: Int = 30, offset: Int = 0) async throws -> [Song] {
 diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDiscoverView.swift
 --- a/Sonicove/Qishui/QishuiDiscoverView.swift
 +++ b/Sonicove/Qishui/QishuiDiscoverView.swift
@@ -6115,7 +6361,7 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
 diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 --- a/Sonicove/SongCell.swift
 +++ b/Sonicove/SongCell.swift
-@@ -16,12 +16,51 @@
+@@ -16,12 +16,54 @@
      var playbackContext: [Song] = []
      var playbackIndex: Int?
      var onTap: (() -> Void)?
@@ -6136,6 +6382,8 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 +
 +    /// 行右边缘：没左滑时显示时长；左滑后行尾换成一个小小的圆形下载钮（靠右对齐）。
 +    private var trailingContent: some View {
++        // 固定占位宽度（和时长/正在播放指示器差不多宽），左滑时只换内容不改变行宽，
++        // 这样下载钮一定钉在行最右边，不会因为内容变窄而被挤到中间。
 +        ZStack(alignment: .trailing) {
 +            Button {
 +                SonicoveHaptics.tap()
@@ -6163,11 +6411,12 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 +            }
 +            .opacity(swipeOffset < -8 ? 0 : 1)
 +        }
++        .frame(width: 44, alignment: .trailing)
 +        .fixedSize(horizontal: true, vertical: false)
      }
  
      private var isNativeClean: Bool {
-@@ -60,23 +99,27 @@
+@@ -60,23 +102,27 @@
              }
              .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
              Spacer(minLength: 0)
@@ -6203,7 +6452,7 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
              Button {
                  player.playNext(song)
              } label: {
-@@ -109,20 +152,59 @@
+@@ -109,20 +155,44 @@
  
      var body: some View {
          let _ = theme.accent
@@ -6228,7 +6477,6 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 +                    rowContent
 +                }
 +            }
-+            .offset(x: swipeOffset)
 +            .simultaneousGesture(swipeToDownloadGesture)
 +        }
 +        .clipped()
@@ -6247,27 +6495,13 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 +        }
 +    }
 +
-+    /// 左滑露出「下载」：只接管明显偏横向的拖动，竖向留给列表滚动。
++    /// 左滑切换行尾下载钮：行不位移，只把时长换成靠右的下载钮。
 +    private var swipeToDownloadGesture: some Gesture {
 +        DragGesture(minimumDistance: 16)
-+            .onChanged { value in
-+                guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
-+                if !swipeActive {
-+                    swipeActive = true
-+                    swipeStartOffset = swipeOffset
-+                }
-+                let proposed = swipeStartOffset + value.translation.width
-+                swipeOffset = max(-downloadRevealWidth, min(0, proposed))
-+            }
 +            .onEnded { value in
-+                swipeActive = false
-+                guard abs(value.translation.width) > abs(value.translation.height) else {
-+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) { swipeOffset = 0 }
-+                    return
-+                }
-+                let shouldOpen = swipeOffset < -downloadRevealWidth * 0.4
++                guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
 +                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-+                    swipeOffset = shouldOpen ? -downloadRevealWidth : 0
++                    swipeOffset = swipeOffset == 0 ? -downloadRevealWidth : 0
 +                }
 +            }
      }
@@ -7432,8 +7666,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.17"
-+        CURRENT_PROJECT_VERSION: "17"
++        MARKETING_VERSION: "0.0.18"
++        CURRENT_PROJECT_VERSION: "18"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
