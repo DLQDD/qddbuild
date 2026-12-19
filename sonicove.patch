@@ -3007,7 +3007,52 @@ diff --git a/Sonicove/LocalLibraryStore.swift b/Sonicove/LocalLibraryStore.swift
  
  /// 本地歌单（保存在设备本机，不依赖任何平台账号）
  struct LocalPlaylist: Identifiable, Codable, Hashable {
-@@ -91,6 +92,30 @@
+@@ -54,9 +55,44 @@
+     }
+ 
+     private let defaults = UserDefaults.standard
++    /// 红心歌单（我喜欢的音乐）的自定义名称与位置：它不在 playlists 里，但用户可以像普通本地歌单一样重命名、上下移动。
++    /// 位置 = 排在它前面的普通本地歌单数量（0 ... playlists.count）。
++    @Published var favoriteName: String {
++        didSet { defaults.set(favoriteName, forKey: favoriteNameKey) }
++    }
++    @Published var favoritePosition: Int {
++        didSet { defaults.set(max(0, favoritePosition), forKey: favoritePositionKey) }
++    }
++    static let defaultFavoriteName = "我喜欢的音乐"
++
++    var clampedFavoritePosition: Int {
++        min(max(0, favoritePosition), playlists.count)
++    }
++
++    func renameFavorites(_ name: String) {
++        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
++        favoriteName = trimmed.isEmpty ? Self.defaultFavoriteName : trimmed
++    }
++
++    /// 红心歌单上移 / 下移一格（offset = -1 上移，+1 下移），位置持久化。
++    func moveFavorites(offset: Int) {
++        let current = clampedFavoritePosition
++        let destination = current + offset
++        guard destination >= 0, destination <= playlists.count else { return }
++        favoritePosition = destination
++    }
++
++    func setFavoritePosition(_ position: Int) {
++        favoritePosition = min(max(0, position), playlists.count)
++    }
++
+     private let key = "sonicove.localLibrary.playlists"
++    private let favoriteNameKey = "sonicove.localLibrary.favoriteName"
++    private let favoritePositionKey = "sonicove.localLibrary.favoritePosition"
+ 
+     private init() {
++        favoriteName = defaults.string(forKey: favoriteNameKey) ?? Self.defaultFavoriteName
++        favoritePosition = max(0, defaults.integer(forKey: favoritePositionKey))
+         if let data = defaults.data(forKey: key),
+            let list = try? JSONDecoder().decode([LocalPlaylist].self, from: data) {
+             playlists = list
+@@ -91,6 +127,30 @@
          playlists[idx].name = name
      }
  
@@ -3125,7 +3170,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
      }
  
      @ObservedObject private var store = LocalLibraryStore.shared
-@@ -29,6 +99,12 @@
+@@ -29,6 +99,15 @@
      @State private var showSyncPicker = false
      @State private var showLikedSongs = false
      @State private var selectedSyncTargets: Set<SyncTarget> = []
@@ -3135,10 +3180,81 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
 +    @State private var showRenamePlaylistDialog = false
 +    @State private var coverTargetID: UUID?
 +    @State private var showCoverPicker = false
++    /// 红心歌单（我喜欢的音乐）卡片的重命名（与普通本地歌单同一套体验）
++    @State private var favoritesRenameText = ""
++    @State private var showRenameFavoritesDialog = false
  
      /// 我喜欢的音乐（红心收藏，本机保存，登录网易云后同步）
      private var favoritesCard: some View {
-@@ -153,6 +229,19 @@
+@@ -52,7 +131,7 @@
+                         .foregroundStyle(.white)
+                 }
+                 VStack(alignment: .leading, spacing: 4) {
+-                    Text("我喜欢的音乐")
++                    Text(store.favoriteName)
+                         .font(SonicoveFont.appFont(16, .semibold))
+                         .foregroundStyle(Color.sonicoveLabel)
+                         .lineLimit(1)
+@@ -72,6 +151,36 @@
+             .sonicoveCardShadow(radius: 8, y: 3)
+         }
+         .buttonStyle(.plain)
++        .contextMenu {
++            Button {
++                favoritesRenameText = store.favoriteName
++                showRenameFavoritesDialog = true
++            } label: {
++                Label("重命名", systemImage: "pencil")
++            }
++            Button {
++                store.moveFavorites(offset: -1)
++            } label: {
++                Label("上移", systemImage: "arrow.up")
++            }
++            .disabled(store.clampedFavoritePosition <= 0)
++            Button {
++                store.moveFavorites(offset: 1)
++            } label: {
++                Label("下移", systemImage: "arrow.down")
++            }
++            .disabled(store.clampedFavoritePosition >= store.playlists.count)
++            Button {
++                store.setFavoritePosition(0)
++            } label: {
++                Label("移到最上面", systemImage: "arrow.up.to.line")
++            }
++            Button {
++                store.setFavoritePosition(store.playlists.count)
++            } label: {
++                Label("移到最下面", systemImage: "arrow.down.to.line")
++            }
++        }
+     }
+ 
+     /// 空态：中间图标 + 说明 + 导入歌单红色胶囊按钮
+@@ -110,10 +219,18 @@
+         .padding(.vertical, 40)
+     }
+ 
+-    /// 本地歌单列表（与参考图一致的整块卡片）
+-    private var localPlaylistList: some View {
++    /// 本地歌单列表（与参考图一致的整块卡片）。items 为空时不渲染。
++    /// 红心歌单可以插在中间，所以列表会按位置拆成上下两段分别渲染。
++    @ViewBuilder
++    private func localPlaylistList(_ items: [LocalPlaylist]) -> some View {
++        if !items.isEmpty {
++            singlePlaylistCard(items)
++        }
++    }
++
++    private func singlePlaylistCard(_ items: [LocalPlaylist]) -> some View {
+         VStack(spacing: 0) {
+-            ForEach(store.playlists) { playlist in
++            ForEach(items) { playlist in
+                 Button {
+                     selected = playlist
+                 } label: {
+@@ -153,6 +270,19 @@
                  .buttonStyle(.plain)
                  .contextMenu {
                      Button {
@@ -3158,7 +3274,27 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
                          store.movePlaylist(id: playlist.id, offset: -1)
                      } label: {
                          Label("移到前面", systemImage: "arrow.up")
-@@ -275,6 +364,23 @@
+@@ -217,12 +347,17 @@
+     }
+ 
+     var body: some View {
++        let favoritePos = store.clampedFavoritePosition
+         VStack(alignment: .leading, spacing: 14) {
++            if favoritePos > 0 {
++                localPlaylistList(Array(store.playlists.prefix(favoritePos)))
++            }
+             favoritesCard
++            if favoritePos < store.playlists.count {
++                localPlaylistList(Array(store.playlists.dropFirst(favoritePos)))
++            }
+             if store.playlists.isEmpty {
+                 emptyLocalState
+-            } else {
+-                localPlaylistList
+             }
+             if !syncMessage.isEmpty {
+                 Text(syncMessage)
+@@ -275,6 +410,30 @@
              LocalPlaylistOrderSheet()
                  .environmentObject(theme)
          }
@@ -3168,6 +3304,13 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
 +                let name = renamePlaylistText.trimmingCharacters(in: .whitespacesAndNewlines)
 +                guard !name.isEmpty, let id = renameTargetID else { return }
 +                store.renamePlaylist(id: id, name: name)
++            }
++            Button("取消", role: .cancel) {}
++        }
++        .alert("重命名歌单", isPresented: $showRenameFavoritesDialog) {
++            TextField("歌单名称", text: $favoritesRenameText)
++            Button("保存") {
++                store.renameFavorites(favoritesRenameText)
 +            }
 +            Button("取消", role: .cancel) {}
 +        }
@@ -3182,7 +3325,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
          .sheet(item: $selected) { playlist in
              LocalPlaylistDetailSheet(playlistID: playlist.id)
                  .environmentObject(player)
-@@ -284,83 +390,118 @@
+@@ -284,83 +443,118 @@
  
      private func sync(targets: Set<SyncTarget>) async {
          guard !syncing else { return }
@@ -3366,7 +3509,86 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
          let added = store.syncSongs(unique, intoPlaylistNamed: playlistName)
          syncing = false
          syncMessage = details.joined(separator: NSLocalizedString("，", comment: "")) + String(format: NSLocalizedString("；合计 %d 首", comment: ""), unique.count)
-@@ -416,14 +557,14 @@
+@@ -377,23 +571,67 @@
+     @Environment(\.dismiss) private var dismiss
+     @State private var editMode: EditMode = .active
+ 
++    private enum Row: Identifiable {
++        case favorites
++        case playlist(LocalPlaylist)
++
++        var id: String {
++            switch self {
++            case .favorites: return "local-order-favorites"
++            case .playlist(let playlist): return playlist.id.uuidString
++            }
++        }
++    }
++
++    /// 排序列表 = 普通本地歌单 + 红心歌单卡片，按当前自定义位置插入。
++    private var rows: [Row] {
++        let position = store.clampedFavoritePosition
++        var result: [Row] = store.playlists.map { .playlist($0) }
++        result.insert(.favorites, at: position)
++        return result
++    }
++
++    private func applyOrder(_ newRows: [Row]) {
++        if let favoriteIndex = newRows.firstIndex(where: { $0.id == "local-order-favorites" }) {
++            store.setFavoritePosition(favoriteIndex)
++        }
++        let reordered = newRows.compactMap { row -> LocalPlaylist? in
++            if case .playlist(let playlist) = row { return playlist }
++            return nil
++        }
++        store.playlists = reordered
++    }
++
+     var body: some View {
+         SonicoveNavigationStack {
+             List {
+-                ForEach(store.playlists) { playlist in
+-                    HStack(spacing: 12) {
+-                        Image(systemName: "music.note.list")
+-                            .foregroundStyle(Color.sonicoveAmber)
+-                        Text(playlist.name)
+-                            .foregroundStyle(Color.sonicoveLabel)
+-                        Spacer()
+-                        Text(sonicoveLocalSongCountText(playlist.songs.count))
+-                            .font(SonicoveFont.appFont(12))
+-                            .foregroundStyle(Color.sonicoveComment)
++                ForEach(rows) { row in
++                    switch row {
++                    case .favorites:
++                        HStack(spacing: 12) {
++                            Image(systemName: "heart.fill")
++                                .foregroundStyle(Color(red: 0.88, green: 0.22, blue: 0.24))
++                            Text(store.favoriteName)
++                                .foregroundStyle(Color.sonicoveLabel)
++                            Spacer()
++                        }
++                    case .playlist(let playlist):
++                        HStack(spacing: 12) {
++                            Image(systemName: "music.note.list")
++                                .foregroundStyle(Color.sonicoveAmber)
++                            Text(playlist.name)
++                                .foregroundStyle(Color.sonicoveLabel)
++                            Spacer()
++                            Text(sonicoveLocalSongCountText(playlist.songs.count))
++                                .font(SonicoveFont.appFont(12))
++                                .foregroundStyle(Color.sonicoveComment)
++                        }
+                     }
+                 }
+                 .onMove { offsets, destination in
+-                    store.movePlaylists(from: offsets, to: destination)
++                    var updated = rows
++                    updated.move(fromOffsets: offsets, toOffset: destination)
++                    applyOrder(updated)
+                 }
+             }
+             .environment(\.editMode, $editMode)
+@@ -416,14 +654,14 @@
      let onConfirm: () -> Void
  
      private var canConfirm: Bool {
@@ -3383,7 +3605,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
                          Toggle(isOn: Binding(
                              get: { selectedTargets.contains(target) },
                              set: { isSelected in
-@@ -434,13 +575,22 @@
+@@ -434,13 +672,22 @@
                                  }
                              }
                          )) {
@@ -3408,7 +3630,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
                  }
              }
              .navigationTitle("一键同步歌单")
-@@ -461,12 +611,15 @@
+@@ -461,12 +708,15 @@
          .modifier(SonicoveSheetModifier(detents: [.fraction(0.5)], dragIndicator: true))
      }
  
@@ -3429,7 +3651,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
      }
  }
  
-@@ -488,6 +641,7 @@
+@@ -488,6 +738,7 @@
      @State private var showSearchAdd = false
      @State private var showRename = false
      @State private var renameText = ""
@@ -3437,7 +3659,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
      @State private var playlistSearchText = ""
      @State private var multiSelectMode = false
      @State private var selectedSongKeys: Set<String> = []
-@@ -639,7 +793,12 @@
+@@ -639,7 +890,12 @@
                          countText: sonicoveLocalSongCountText(playlist.songs.count),
                          songs: playlist.songs,
                          extraActionIcon: "plus",
@@ -3451,7 +3673,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
                      )
                  } else {
                      EmptyStateView(icon: "music.note.list", text: "歌单不存在或已删除")
-@@ -654,6 +813,13 @@
+@@ -654,6 +910,13 @@
          }
          .sheet(item: $exportFile) { item in
              ShareSheet(items: [item.url])
@@ -3465,7 +3687,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
          }
          .alert("重命名歌单", isPresented: $showRename) {
              TextField("歌单名称", text: $renameText)
-@@ -1014,12 +1180,19 @@
+@@ -1014,12 +1277,19 @@
      @EnvironmentObject private var favorites: FavoritesStore
      @EnvironmentObject private var theme: ThemeStore
      @Environment(\.dismiss) private var dismiss
@@ -3486,7 +3708,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
      }
  
      var body: some View {
-@@ -1032,12 +1205,33 @@
+@@ -1032,21 +1302,50 @@
                      List {
                          ForEach(Array(songs.enumerated()), id: \.element.identityKey) { index, song in
                              SongCell(song: song) {
@@ -3522,7 +3744,10 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
                      .sonicoveScrollContentBackgroundHidden()
                      .listStyle(.plain)
                  }
-@@ -1047,6 +1241,14 @@
+             }
+-            .navigationTitle("我喜欢的音乐")
++            .navigationTitle(store.favoriteName)
+             .navigationBarTitleDisplayMode(.inline)
              .toolbar {
                  ToolbarItem(placement: .cancellationAction) {
                      Button("关闭") { dismiss() }
@@ -3541,7 +3766,7 @@ diff --git a/Sonicove/LockScreenLyricsManager.swift b/Sonicove/LockScreenLyricsM
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/LockScreenLyricsManager.swift
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,186 @@
 +import Foundation
 +
 +/// 锁屏歌词：把当前歌词句写进系统「正在播放」（锁屏 / 控制中心里的播放小组件）的标题，
@@ -3712,8 +3937,9 @@ new file mode 100644
 +            return []
 +        }
 +        if song.source == .qishui, let track = song.qishuiTrackID, !track.isEmpty {
-+            if let lrc = try? await QishuiService.lyric(trackID: track), !lrc.isEmpty {
-+                return LyricParser.parse(lrc)
++            if let data = try? await QishuiService.lyricData(trackID: track), !data.standardLRC.isEmpty {
++                LyricsCache.shared.save(lyric: data.standardLRC, translation: data.translation, wordTiming: data.enhanced, wordFormat: .kugouKRC, for: cacheKey)
++                return LyricParser.parse(data.standardLRC, translationRaw: data.translation, wordRaw: data.enhanced, wordFormat: .kugouKRC)
 +            }
 +            return []
 +        }
@@ -5809,19 +6035,19 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          }
          if let cached = LyricsCache.shared.value(for: cacheKey) {
              apply(LyricParser.parse(
-@@ -5200,6 +5216,12 @@
-             }
-         } else if song.source == .kuwo || song.source == .migu {
+@@ -5202,6 +5218,12 @@
              if let lrc = try? await AdditionalCatalogSearchAPI.lyric(for: song), !lrc.isEmpty {
-+                apply(LyricParser.parse(lrc))
-+                LyricsCache.shared.save(lyric: lrc, translation: nil, for: cacheKey)
+                 apply(LyricParser.parse(lrc))
+                 LyricsCache.shared.save(lyric: lrc, translation: nil, for: cacheKey)
 +            }
 +        } else if song.source == .qishui {
 +            if let track = song.qishuiTrackID, !track.isEmpty,
-+               let lrc = try? await QishuiService.lyric(trackID: track), !lrc.isEmpty {
-                 apply(LyricParser.parse(lrc))
-                 LyricsCache.shared.save(lyric: lrc, translation: nil, for: cacheKey)
++               let data = try? await QishuiService.lyricData(trackID: track), !data.standardLRC.isEmpty {
++                apply(LyricParser.parse(data.standardLRC, translationRaw: data.translation, wordRaw: data.enhanced, wordFormat: .kugouKRC))
++                LyricsCache.shared.save(lyric: data.standardLRC, translation: data.translation, wordTiming: data.enhanced, wordFormat: .kugouKRC, for: cacheKey)
              }
+         } else {
+             if let (lrc, tlyric, yrc) = try? await NetEaseAPI.shared.lyricWithTranslation(id: song.id) {
 @@ -5608,6 +5630,8 @@
      var tiltY: CGFloat = 0
      /// 歌词进度偏移（秒）：正数提前、负数延后
@@ -6924,6 +7150,53 @@ diff --git a/Sonicove/Qishui/QishuiBridge.swift b/Sonicove/Qishui/QishuiBridge.s
      // MARK: 搜索
  
      static func searchSongs(keyword: String, limit: Int = 30, offset: Int = 0) async throws -> [Song] {
+@@ -139,9 +144,44 @@
+ 
+     // MARK: 歌词与播放
+ 
++    /// 汽水歌词数据：`standardLRC` 是主工程通用解析器能直接吃的 `[mm:ss.xx]` 标准 LRC；
++    /// `enhanced` 是汽水原文（增强 LRC，`[起,时]<相对偏移,时长,flag>词`）——保存下来给逐字高亮用。
++    struct QishuiLyricData {
++        let standardLRC: String
++        let enhanced: String?
++        let translation: String?
++    }
++
++    static func lyricData(trackID: String) async throws -> QishuiLyricData {
++        let response = try await api.lyric(trackID: trackID)
++        let raw = response.lrc?.lyric ?? ""
++        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
++            return QishuiLyricData(standardLRC: "", enhanced: nil, translation: nil)
++        }
++        return QishuiLyricData(
++            standardLRC: standardLRC(fromQishui: raw),
++            enhanced: raw,
++            translation: response.tlyric?.lyric
++        )
++    }
++
+     static func lyric(trackID: String) async throws -> String {
+-        let response = try await api.lyric(trackID: trackID)
+-        return response.lrc?.lyric ?? ""
++        try await lyricData(trackID: trackID).standardLRC
++    }
++
++    /// 汽水接口返回的是增强 LRC：`[开始毫秒,时长毫秒]<相对行首偏移,时长,flag>词...`（毫秒）。
++    /// 主工程的通用 `parseCore` 只认 `[mm:ss.xx]`，直接给原文会解析成 0 行→「暂无歌词」。
++    /// 这里用逐字解析器（语法同酷狗 KRC：词偏移相对行首）还原成标准 LRC 文本。
++    static func standardLRC(fromQishui raw: String) -> String {
++        let lines = LyricParser.parse(raw, wordRaw: raw, wordFormat: .kugouKRC)
++        guard !lines.isEmpty else { return raw }
++        return lines.map { line -> String in
++            let ms = Int((line.time * 1000).rounded())
++            let minutes = max(0, ms) / 60_000
++            let seconds = (max(0, ms) % 60_000) / 1000
++            let centis = (max(0, ms) % 1000) / 10
++            return String(format: "[%02d:%02d.%02d]%@", minutes, seconds, centis, line.text)
++        }.joined(separator: "\n")
+     }
+ 
+     /// 取汽水播放地址。加密资源由 QishuiAudio 用 play_auth 本地解密后返回可播 URL。
 diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDiscoverView.swift
 --- a/Sonicove/Qishui/QishuiDiscoverView.swift
 +++ b/Sonicove/Qishui/QishuiDiscoverView.swift
@@ -9142,8 +9415,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.25"
-+        CURRENT_PROJECT_VERSION: "25"
++        MARKETING_VERSION: "0.0.26"
++        CURRENT_PROJECT_VERSION: "26"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
