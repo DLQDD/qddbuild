@@ -621,6 +621,36 @@ new file mode 100644
 +    "version" : 1
 +  }
 +}
+diff --git a/Sonicove/Assets.xcassets/SonicoveLaunchBackground.colorset/Contents.json b/Sonicove/Assets.xcassets/SonicoveLaunchBackground.colorset/Contents.json
+new file mode 100644
+--- /dev/null
++++ b/Sonicove/Assets.xcassets/SonicoveLaunchBackground.colorset/Contents.json
+@@ -0,0 +1,25 @@
++{
++  "colors" : [
++    {
++      "color" : {
++        "color-space" : "srgb",
++        "components" : { "alpha" : "1.000", "blue" : "0.961", "green" : "0.949", "red" : "0.949" }
++      },
++      "idiom" : "universal"
++    },
++    {
++      "color" : {
++        "color-space" : "srgb",
++        "components" : { "alpha" : "1.000", "blue" : "0.047", "green" : "0.039", "red" : "0.039" }
++      },
++      "idiom" : "universal",
++      "appearances" : [
++        { "appearance" : "luminosity", "value" : "dark" }
++      ]
++    }
++  ],
++  "info" : {
++    "author" : "xcode",
++    "version" : 1
++  }
++}
 diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 --- a/Sonicove/CarPlaySupport.swift
 +++ b/Sonicove/CarPlaySupport.swift
@@ -4800,7 +4830,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .kuwo, .migu, .qishui:
              return await UnblockService.resolve(
-@@ -1740,9 +1490,245 @@
+@@ -1740,9 +1490,254 @@
                  songSource: song.source,
                  quality: quality,
                  strict: strict,
@@ -4966,8 +4996,17 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +                thirdParty: nil,
 +                qualityLabel: Self.kugouEffectiveQuality(for: quality).displayName
 +            )
-+        case .kuwo, .migu, .qishui:
++        case .kuwo, .migu:
 +            return nil
++        case .qishui:
++            // 汽水音乐：原生接口取官方播放地址（加密资源由 QishuiAudio 本地解密成文件 URL）
++            guard let trackID = song.qishuiTrackID, !trackID.isEmpty else { return nil }
++            guard let url = try? await QishuiService.playbackURL(trackID: trackID) else { return nil }
++            return LadderAttempt(
++                urlString: url.absoluteString,
++                thirdParty: nil,
++                qualityLabel: quality.displayName
++            )
 +        }
 +    }
 +
@@ -5047,7 +5086,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
  
-@@ -2109,22 +2095,37 @@
+@@ -2109,22 +2104,37 @@
              interruptionResumeWorkItem?.cancel()
              interruptionResumeWorkItem = nil
              interruptionInProgress = true
@@ -5098,7 +5137,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          @unknown default:
              break
          }
-@@ -2300,6 +2301,10 @@
+@@ -2300,6 +2310,10 @@
          let session = AVAudioSession.sharedInstance()
          if !mixesWithOthers,
             session.isOtherAudioPlaying || session.secondaryAudioShouldBeSilencedHint {
@@ -5109,7 +5148,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              scheduleAudioRecovery(
                  reason: reason,
                  delay: min(0.8, 0.18 + Double(attempt) * 0.08),
-@@ -2310,6 +2315,10 @@
+@@ -2310,6 +2324,10 @@
  
          sessionConfigured = false
          guard Self.applyAudioMixPreference(mixesWithOthers) else {
@@ -5120,7 +5159,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              scheduleAudioRecovery(reason: reason, delay: 0.35, attempt: attempt + 1)
              return
          }
-@@ -2336,6 +2345,24 @@
+@@ -2336,6 +2354,24 @@
          wasPlayingBeforeInterruption = false
          startAudioSessionWatchdogIfNeeded()
          refreshNowPlayingOwnership()
@@ -5145,7 +5184,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      // MARK: - 播放历史与统计
-@@ -2423,10 +2450,12 @@
+@@ -2423,10 +2459,12 @@
              return
          }
          guard let song = currentSong else { return }
@@ -5160,7 +5199,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              MPMediaItemPropertyAlbumTitle: song.album,
              MPMediaItemPropertyPlaybackDuration: max(duration, song.duration),
              MPNowPlayingInfoPropertyElapsedPlaybackTime: progress,
-@@ -2473,6 +2502,20 @@
+@@ -2473,6 +2511,20 @@
          publishNowPlayingInfo()
      }
  
@@ -5181,7 +5220,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      /// 混音播放时只更新锁屏所需的轻量字段，避免重复下载或解码封面。
      /// 系统的 Now Playing 信息是全局单例，其他音乐 App 播放后需要重新声明当前内容。
      private func refreshNowPlayingOwnership() {
-@@ -2484,6 +2527,9 @@
+@@ -2484,6 +2536,9 @@
          nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
          nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? rate : 0.0
          nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = max(duration, song.duration)
@@ -5191,7 +5230,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? song.coverURL,
             let cached = Self.nowPlayingArtworkCache.object(forKey: artworkURL as NSURL) {
              nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
-@@ -2503,6 +2549,7 @@
+@@ -2503,6 +2558,7 @@
          nowPlayingInfo = [:]
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
          MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -8632,12 +8671,12 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.23"
-+        CURRENT_PROJECT_VERSION: "23"
++        MARKETING_VERSION: "0.0.24"
++        CURRENT_PROJECT_VERSION: "24"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-@@ -34,14 +34,12 @@
+@@ -34,14 +34,13 @@
      info:
        path: Sonicove/Info.plist
        properties:
@@ -8647,10 +8686,10 @@ diff --git a/project.yml b/project.yml
          CFBundleShortVersionString: $(MARKETING_VERSION)
          CFBundleVersion: $(CURRENT_PROJECT_VERSION)
          UIBackgroundModes: [audio]
--        UILaunchScreen:
+         UILaunchScreen:
 -          UIImageName: LaunchBackground
 -          UIColorName: LaunchBackgroundColor
-+        UILaunchScreen: {}
++          UIColorName: SonicoveLaunchBackground
          UISupportedInterfaceOrientations:
            - UIInterfaceOrientationPortrait
          "UISupportedInterfaceOrientations~ipad":
