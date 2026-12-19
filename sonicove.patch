@@ -1014,15 +1014,19 @@ diff --git a/Sonicove/CodaLyricsColumn.swift b/Sonicove/CodaLyricsColumn.swift
              KaraokeLyricText(
                  line: line,
                  currentTime: time,
-@@ -105,6 +105,7 @@
+@@ -103,8 +103,10 @@
+                 font: .system(size: isActive ? fontSize + 2 : fontSize,
+                               weight: isActive ? .bold : .semibold),
                  style: AnyShapeStyle(Color.white),
-                 fallbackOpacity: 0.36
+-                fallbackOpacity: 0.36
++                fallbackOpacity: 0.36,
++                singleLine: true
              )
 +            .multilineTextAlignment(.center)
              .lineSpacing(5)
              .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: isActive)
  
-@@ -113,10 +114,11 @@
+@@ -113,10 +115,11 @@
                  Text(translation)
                      .font(.system(size: isActive ? fontSize * 0.62 : fontSize * 0.58))
                      .foregroundStyle(.white.opacity(isActive ? 0.76 : 0.28))
@@ -1424,6 +1428,123 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
              }
          }
          .onLongPressGesture(minimumDuration: 0.45) {
+diff --git a/Sonicove/KaraokeLyricText.swift b/Sonicove/KaraokeLyricText.swift
+--- a/Sonicove/KaraokeLyricText.swift
++++ b/Sonicove/KaraokeLyricText.swift
+@@ -1,53 +1,60 @@
+-import SwiftUI
+-
+-/// Renders a lyric line with a real word timeline when one is available.
+-/// The timeline is intentionally isolated from the lyric list so only the active
+-/// line gets per-frame work.
+-struct KaraokeLyricText: View {
+-    let line: LyricLine
+-    let currentTime: Double
+-    let isPlaying: Bool
+-    let isActive: Bool
+-    let enabled: Bool
+-    let font: Font
+-    let style: AnyShapeStyle
+-    let fallbackOpacity: Double
+-
+-    @State private var anchorDate = Date()
+-    @State private var anchorTime = 0.0
+-
+-    var body: some View {
+-        if enabled, isActive, let words = line.words, !words.isEmpty {
+-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying)) { context in
+-                let elapsed = isPlaying
+-                    ? anchorTime + max(0, context.date.timeIntervalSince(anchorDate))
+-                    : currentTime
+-                wordView(words: words, time: elapsed)
+-            }
+-            .onAppear {
+-                anchorDate = Date()
+-                anchorTime = currentTime
+-            }
+-            .onChange(of: currentTime) { value in
+-                anchorDate = Date()
+-                anchorTime = value
+-            }
+-        } else {
+-            Text(line.text.isEmpty ? " " : line.text)
+-                .font(font)
+-                .foregroundStyle(style)
+-                .opacity(isActive ? 1 : fallbackOpacity)
+-        }
+-    }
+-
+-    private func wordView(words: [LyricWord], time: Double) -> some View {
+-        HStack(spacing: 0) {
+-            ForEach(Array(words.enumerated()), id: \.offset) { _, word in
+-                Text(word.text)
+-                    .font(font)
+-                    .foregroundStyle(style)
+-                    .opacity(LyricKaraokeTiming.opacity(for: word, at: time))
+-            }
+-        }
+-    }
+-}
++import SwiftUI
++
++/// Renders a lyric line with a real word timeline when one is available.
++/// The timeline is intentionally isolated from the lyric list so only the active
++/// line gets per-frame work.
++struct KaraokeLyricText: View {
++    let line: LyricLine
++    let currentTime: Double
++    let isPlaying: Bool
++    let isActive: Bool
++    let enabled: Bool
++    let font: Font
++    let style: AnyShapeStyle
++    let fallbackOpacity: Double
++    /// 单行显示：不折行，超长按比例缩小。
++    var singleLine: Bool = false
++
++    @State private var anchorDate = Date()
++    @State private var anchorTime = 0.0
++
++    var body: some View {
++        Group {
++            if enabled, isActive, let words = line.words, !words.isEmpty {
++                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying)) { context in
++                    let elapsed = isPlaying
++                        ? anchorTime + max(0, context.date.timeIntervalSince(anchorDate))
++                        : currentTime
++                    wordView(words: words, time: elapsed)
++                }
++                .onAppear {
++                    anchorDate = Date()
++                    anchorTime = currentTime
++                }
++                .onChange(of: currentTime) { value in
++                    anchorDate = Date()
++                    anchorTime = value
++                }
++            } else {
++                Text(line.text.isEmpty ? " " : line.text)
++                    .font(font)
++                    .foregroundStyle(style)
++                    .opacity(isActive ? 1 : fallbackOpacity)
++            }
++        }
++        .lineLimit(singleLine ? 1 : nil)
++        .minimumScaleFactor(singleLine ? 0.55 : 1)
++        .fixedSize(horizontal: false, vertical: !singleLine)
++    }
++
++    private func wordView(words: [LyricWord], time: Double) -> some View {
++        HStack(spacing: 0) {
++            ForEach(Array(words.enumerated()), id: \.offset) { _, word in
++                Text(word.text)
++                    .font(font)
++                    .foregroundStyle(style)
++                    .opacity(LyricKaraokeTiming.opacity(for: word, at: time))
++            }
++        }
++    }
++}
 diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
 --- a/Sonicove/KugouMusicAPI.swift
 +++ b/Sonicove/KugouMusicAPI.swift
@@ -4098,7 +4219,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
      }
  
 +    /// iPad 横屏歌词字号放大系数（三种风格都放大）
-+    private var ipadLyricFontScale: CGFloat { 1.25 }
++    private var ipadLyricFontScale: CGFloat { 1.55 }
 +
      @ViewBuilder
      private func iPadLandscapeLyricsColumn(geo: GeometryProxy) -> some View {
@@ -4128,7 +4249,17 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      offsetX: CGFloat(lyricOffsetX),
                      anchor: lyricAnchor,
                      glowColorOverride: lyricGlowColor,
-@@ -1218,7 +1223,7 @@
+@@ -1196,7 +1201,8 @@
+                     blurAmount: CGFloat(lyricBlurAmount),
+                     tilt: CGFloat(lyricTilt),
+                     tiltY: CGFloat(lyricTiltY),
+-                    lyricOffset: CGFloat(lyricOffset)
++                    lyricOffset: CGFloat(lyricOffset),
++                    singleLine: true
+                 ) { line in
+                     SonicoveHaptics.tap()
+                     seekToLyric(line)
+@@ -1218,7 +1224,7 @@
              } else {
                  ScrollViewReader { proxy in
                      ScrollView(showsIndicators: false) {
@@ -4137,7 +4268,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                              Color.clear.frame(height: max(vinylLyricsLineSlotHeight * CGFloat(VinylLayoutDefaults.lyricTopRows), vinylLyricsViewportHeight * 0.18))
                              ForEach(lyrics.indices, id: \.self) { index in
                                  vinylLyricLine(lyrics[index], index: index, isFocused: vinylCurrentVisualIndex == index, proxy: proxy)
-@@ -1799,7 +1804,7 @@
+@@ -1799,7 +1805,7 @@
                      .font(SonicoveFont.appFont(12, .semibold))
                      .foregroundStyle(palette.secondary)
                      .lineLimit(1)
@@ -4146,7 +4277,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      .font(SonicoveFont.appFont(10))
                      .foregroundStyle(palette.secondary.opacity(0.85))
                      .lineLimit(1)
-@@ -2313,15 +2318,16 @@
+@@ -2313,15 +2319,17 @@
          let isSelected = vinylSelectedLyricIndex == index || (vinylIsDraggingLyrics && isFocused)
          let visualFocus = isFocused || isSelected
          let isActive = vinylCurrentLyricIndex == index
@@ -4160,19 +4291,20 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
 -                if isSelected {
 -                    Spacer(minLength: 8)
 +        // iPad 上歌词字号统一放大一点
-+        let padScale: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 1.2 : 1
++        let padScale: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 1.45 : 1
 +        return VStack(alignment: .center, spacing: 3) {
 +            Text(line.text.isEmpty ? " " : line.text)
 +                .font(SonicoveFont.appFont((visualFocus ? 27 : 23) * padScale, visualFocus ? .bold : .semibold))
 +                .foregroundStyle(albumTitleForeground)
 +                .opacity(visualFocus ? 1 : 0.36)
-+                .fixedSize(horizontal: false, vertical: true)
++                .lineLimit(1)
++                .minimumScaleFactor(0.55)
 +            if isSelected {
 +                HStack(spacing: 10) {
                      Text(sonicoveTimeString(line.time))
                          .font(SonicoveFont.appFont(11, .semibold, .monospaced))
                          .foregroundStyle(albumArtistForeground.opacity(0.82))
-@@ -2340,15 +2346,15 @@
+@@ -2340,15 +2348,15 @@
              }
              if visualFocus, let translation = line.translation, !translation.isEmpty {
                  Text(translation)
@@ -4192,6 +4324,27 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          .blur(radius: visualFocus ? 0 : 0.7)
          .onTapGesture {
              scheduleVinylLyricSelection(index)
+@@ -5587,6 +5595,8 @@
+     var gradientStart: Color? = nil
+     var gradientEnd: Color? = nil
+     var baseFontSize: CGFloat = 17
++    /// 单行不换行（iPad 歌词用）
++    var singleLine: Bool = false
+     var lineSpacing: CGFloat = 24
+     var glowRadius: CGFloat = 9
+     /// 显示歌词翻译（当前行下方小字）
+@@ -5844,8 +5854,9 @@
+                 .blur(radius: blurRadius)
+                 .scaleEffect(isFocused ? 1.05 : 1, anchor: .leading)
+                 .multilineTextAlignment(alignment == .leading ? .leading : .center)
+-                .lineLimit(nil)
+-                .fixedSize(horizontal: false, vertical: true)
++                .lineLimit(singleLine ? 1 : nil)
++                .minimumScaleFactor(singleLine ? 0.55 : 1)
++                .fixedSize(horizontal: false, vertical: !singleLine)
+             if let translationText, !translationText.isEmpty {
+                 Text(translationText)
+                     .font(SonicoveFont.appFont(size * 0.68, .regular))
 diff --git a/Sonicove/PlaylistView.swift b/Sonicove/PlaylistView.swift
 --- a/Sonicove/PlaylistView.swift
 +++ b/Sonicove/PlaylistView.swift
@@ -4967,7 +5120,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
                              Color.clear.frame(height: max(88, viewportHeight * 0.30))
                              ForEach(lyrics) { line in
                                  lyricLine(line, isFocused: line.id == currentVisualLyricID, proxy: proxy)
-@@ -1344,47 +1348,46 @@
+@@ -1344,47 +1348,44 @@
          let isSelected = selectedLyricID == line.id || (isDraggingLyrics && isFocused)
          let visualFocus = isFocused || isSelected
          let isActive = line.id == currentPlaybackLyricID
@@ -4983,6 +5136,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
 -                    style: AnyShapeStyle(primary),
 -                    fallbackOpacity: visualFocus ? 1 : 0.36
 -                )
+-                    .fixedSize(horizontal: false, vertical: true)
 +        let rowAlignment: HorizontalAlignment = centered ? .center : .leading
 +        let frameAlignment: Alignment = centered ? .center : .leading
 +        return VStack(alignment: rowAlignment, spacing: 5) {
@@ -4990,7 +5144,6 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
 +                // 唱片模式：整行居中，卡拉 OK 文字与时间/播放按钮都摆在正中。
 +                karaokeText(line, isActive: isActive, visualFocus: visualFocus)
 +                    .multilineTextAlignment(.center)
-                     .fixedSize(horizontal: false, vertical: true)
                  if isSelected {
 -                    Spacer(minLength: 8)
 -                    Text(sonicoveTimeString(line.time))
@@ -5017,7 +5170,6 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
 +            } else {
 +                HStack(alignment: .firstTextBaseline, spacing: 10) {
 +                    karaokeText(line, isActive: isActive, visualFocus: visualFocus)
-+                        .fixedSize(horizontal: false, vertical: true)
 +                    if isSelected {
 +                        Spacer(minLength: 8)
 +                        Text(sonicoveTimeString(line.time))
@@ -5044,7 +5196,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
          .blur(radius: visualFocus ? 0 : 0.7)
          .onTapGesture {
              scheduleLyricSelection(line.id)
-@@ -1397,6 +1400,33 @@
+@@ -1397,6 +1398,34 @@
                  }
          )
          .animation(.spring(response: 0.28, dampingFraction: 0.88), value: visualFocus)
@@ -5059,7 +5211,8 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
 +            enabled: karaokeEnabled,
 +            font: SonicoveFont.appFont((visualFocus ? 27 : 23) * fontScale, visualFocus ? .bold : .semibold),
 +            style: AnyShapeStyle(primary),
-+            fallbackOpacity: visualFocus ? 1 : 0.36
++            fallbackOpacity: visualFocus ? 1 : 0.36,
++            singleLine: true
 +        )
 +    }
 +
@@ -5533,7 +5686,7 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
 diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 --- a/Sonicove/SongCell.swift
 +++ b/Sonicove/SongCell.swift
-@@ -16,12 +16,55 @@
+@@ -16,12 +16,51 @@
      var playbackContext: [Song] = []
      var playbackIndex: Int?
      var onTap: (() -> Void)?
@@ -5542,35 +5695,31 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
      @State private var showAddToPlaylist = false
 +    @State private var showDownload = false
      @State private var appeared = false
-+    /// 左滑露出的下载按钮宽度
++    /// 左滑露出的下载按钮宽度（只占行尾一小块，靠右）
++    private let downloadRevealWidth: CGFloat = 46
 +    @State private var swipeOffset: CGFloat = 0
 +    @State private var swipeStartOffset: CGFloat = 0
 +    @State private var swipeActive = false
-+    private let downloadRevealWidth: CGFloat = 92
  
      private var isCurrent: Bool {
          player.currentSong?.identityKey == song.identityKey
 +    }
 +
-+    /// 行右边缘：没左滑时显示时长；左滑后换成橙色的「下载」控件。
++    /// 行右边缘：没左滑时显示时长；左滑后行尾换成一个小小的圆形下载钮（靠右对齐）。
 +    private var trailingContent: some View {
 +        ZStack(alignment: .trailing) {
-+            HStack(spacing: 8) {
-+                Button {
-+                    SonicoveHaptics.tap()
-+                    showDownload = true
-+                } label: {
-+                    Label("下载", systemImage: "arrow.down.circle.fill")
-+                        .font(SonicoveFont.appFont(13, .semibold))
-+                        .foregroundStyle(.white)
-+                        .padding(.horizontal, 12)
-+                        .frame(height: 32)
-+                        .background(Capsule().fill(Color.sonicoveAmber))
-+                        .contentShape(Capsule())
-+                }
-+                .buttonStyle(.plain)
-+                .accessibilityLabel("下载")
++            Button {
++                SonicoveHaptics.tap()
++                showDownload = true
++            } label: {
++                Image(systemName: "arrow.down.circle.fill")
++                    .font(.system(size: 22, weight: .semibold))
++                    .foregroundStyle(Color.sonicoveAmber)
++                    .frame(width: 40, height: 40)
++                    .contentShape(Circle())
 +            }
++            .buttonStyle(.plain)
++            .accessibilityLabel("下载")
 +            .opacity(swipeOffset < -8 ? 1 : 0)
 +            .allowsHitTesting(swipeOffset < -8)
 +
@@ -5589,7 +5738,7 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
      }
  
      private var isNativeClean: Bool {
-@@ -60,23 +103,33 @@
+@@ -60,23 +99,27 @@
              }
              .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
              Spacer(minLength: 0)
@@ -5599,13 +5748,8 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 -                Text(song.formattedDuration)
 -                    .font(SonicoveFont.appFont(12, .regular, .monospaced))
 -                    .foregroundStyle(Color.sonicoveComment)
+-            }
 +            trailingContent
-+            if swipeOffset < -downloadRevealWidth + 2 {
-+                Image(systemName: "chevron.left")
-+                    .font(.system(size: 11, weight: .bold))
-+                    .foregroundStyle(Color.sonicoveComment.opacity(0.55))
-+                    .frame(width: 14, height: 30)
-             }
          }
          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
          .padding(.vertical, 6)
@@ -5630,7 +5774,7 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
              Button {
                  player.playNext(song)
              } label: {
-@@ -109,20 +162,59 @@
+@@ -109,20 +152,59 @@
  
      var body: some View {
          let _ = theme.accent
@@ -6859,8 +7003,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.14"
-+        CURRENT_PROJECT_VERSION: "14"
++        MARKETING_VERSION: "0.0.15"
++        CURRENT_PROJECT_VERSION: "15"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
