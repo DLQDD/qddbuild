@@ -30,6 +30,14 @@ jobs:
           else
             echo "warning: appicon-1024.png not found, keep upstream icon"
           fi
+          # 高清平台图标（平台切换浮层 / 账号行 / 平台显示 / 同步歌单）
+          for b in BrandNetease BrandQQ BrandKugou BrandKuwo BrandMigu BrandQishui; do
+            if [ -f "../brand-$b.png" ]; then
+              mkdir -p "Sonicove/Assets.xcassets/$b.imageset"
+              cp "../brand-$b.png" "Sonicove/Assets.xcassets/$b.imageset/icon.png"
+              echo "brand icon replaced: $b"
+            fi
+          done
           echo "=== project.yml ==="
           head -40 project.yml
 
