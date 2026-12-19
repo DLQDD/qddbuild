@@ -1,4 +1,3 @@
-/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlatformPreferenceStore.swift:180:34: error: contextual type for closure argument list expects 1 argument, which cannot be implicitly ignored
-/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlatformPreferenceStore.swift:345:49: error: missing argument for parameter #1 in call
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlayerView.swift:1205:21: error: argument 'singleLine' must precede argument 'lineSpacing'
 ** BUILD FAILED **
 The following build commands failed:
