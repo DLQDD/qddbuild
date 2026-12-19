@@ -3687,11 +3687,12 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
          }
          .alert("重命名歌单", isPresented: $showRename) {
              TextField("歌单名称", text: $renameText)
-@@ -1014,12 +1277,19 @@
+@@ -1014,12 +1277,20 @@
      @EnvironmentObject private var favorites: FavoritesStore
      @EnvironmentObject private var theme: ThemeStore
      @Environment(\.dismiss) private var dismiss
 +    @ObservedObject private var orderStore = LikedSongsOrderStore.shared
++    @ObservedObject private var store = LocalLibraryStore.shared
 +    @State private var editMode: EditMode = .inactive
  
      /// 三个平台的红心歌曲按 identityKey 去重合并
@@ -3708,7 +3709,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
      }
  
      var body: some View {
-@@ -1032,21 +1302,50 @@
+@@ -1032,21 +1303,50 @@
                      List {
                          ForEach(Array(songs.enumerated()), id: \.element.identityKey) { index, song in
                              SongCell(song: song) {
