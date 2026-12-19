@@ -76,6 +76,71 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
          default:
              throw AdditionalCatalogSearchError.invalidResponse
          }
+diff --git a/Sonicove/ArtistHomeSheet.swift b/Sonicove/ArtistHomeSheet.swift
+--- a/Sonicove/ArtistHomeSheet.swift
++++ b/Sonicove/ArtistHomeSheet.swift
+@@ -303,55 +303,15 @@
+             } else {
+                 LazyVStack(spacing: 0) {
+                     ForEach(Array(displayedHotSongs.enumerated()), id: \.element.identityKey) { index, song in
+-                        Button {
++                        SongCell(
++                            song: song,
++                            playbackContext: displayedHotSongs,
++                            playbackIndex: index
++                        ) {
+                             SonicoveHaptics.tap()
+                             player.play(songs: displayedHotSongs, startAt: index)
+-                        } label: {
+-                            HStack(spacing: 12) {
+-                                CoverImage(url: song.coverURL, song: song, size: 48, cornerRadius: 8)
+-                                VStack(alignment: .leading, spacing: 3) {
+-                                    HStack(spacing: 6) {
+-                                        Text(song.name)
+-                                            .font(SonicoveFont.appFont(15, .semibold))
+-                                            .foregroundStyle(Color.sonicoveLabel)
+-                                            .lineLimit(1)
+-                                            .truncationMode(.tail)
+-                                        if song.isVIP {
+-                                            Text("VIP")
+-                                                .font(SonicoveFont.appFont(9, .bold))
+-                                                .foregroundStyle(.white)
+-                                                .padding(.horizontal, 5)
+-                                                .padding(.vertical, 1.5)
+-                                                .background(Capsule().fill(Color(red: 0.93, green: 0.25, blue: 0.22)))
+-                                        }
+-                                    }
+-                                    Text(song.artists.isEmpty ? song.album : song.artists)
+-                                        .font(SonicoveFont.appFont(12))
+-                                        .foregroundStyle(Color.sonicoveComment)
+-                                        .lineLimit(1)
+-                                }
+-                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+-                                Text(song.formattedDuration)
+-                                    .font(SonicoveFont.appFont(11))
+-                                    .foregroundStyle(Color.sonicoveComment)
+-                            }
+-                            .padding(.vertical, 7)
+-                            .padding(.horizontal, 16)
+-                            .contentShape(Rectangle())
+                         }
+-                        .buttonStyle(.plain)
+-                        .contextMenu {
+-                            Button {
+-                                player.playNext(song)
+-                            } label: {
+-                                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+-                            }
+-                            Button {
+-                                player.play(songs: displayedHotSongs, startAt: index)
+-                            } label: {
+-                                Label("立即播放", systemImage: "play.fill")
+-                            }
+-                        }
++                        .padding(.horizontal, 6)
+                     }
+                 }
+                 .sheet(isPresented: $showDownload) {
 diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 --- a/Sonicove/CarPlaySupport.swift
 +++ b/Sonicove/CarPlaySupport.swift
@@ -917,7 +982,25 @@ deleted file mode 100644
 diff --git a/Sonicove/CodaLyricsColumn.swift b/Sonicove/CodaLyricsColumn.swift
 --- a/Sonicove/CodaLyricsColumn.swift
 +++ b/Sonicove/CodaLyricsColumn.swift
-@@ -89,7 +89,7 @@
+@@ -54,7 +54,7 @@
+                 let active = activeIndex(at: time)
+                 ScrollViewReader { proxy in
+                     ScrollView(.vertical, showsIndicators: false) {
+-                        VStack(alignment: .leading, spacing: 20) {
++                        VStack(alignment: .center, spacing: 20) {
+                             Color.clear.frame(height: geo.size.height * 0.30)
+                             ForEach(Array(lyrics.enumerated()), id: \.element.id) { index, line in
+                                 row(line: line, isActive: index == active,
+@@ -63,7 +63,7 @@
+                             }
+                             Color.clear.frame(height: geo.size.height * 0.45)
+                         }
+-                        .frame(maxWidth: .infinity, alignment: .leading)
++                        .frame(maxWidth: .infinity, alignment: .center)
+                         .padding(.horizontal, 24)
+                     }
+                     .onChange(of: active) { newValue in
+@@ -89,11 +89,11 @@
      }
  
      private func primaryFontSize(width: CGFloat) -> CGFloat {
@@ -926,6 +1009,32 @@ diff --git a/Sonicove/CodaLyricsColumn.swift b/Sonicove/CodaLyricsColumn.swift
      }
  
      private func row(line: LyricLine, isActive: Bool, fontSize: CGFloat, time: Double) -> some View {
+-        VStack(alignment: .leading, spacing: 6) {
++        VStack(alignment: .center, spacing: 6) {
+             KaraokeLyricText(
+                 line: line,
+                 currentTime: time,
+@@ -105,6 +105,7 @@
+                 style: AnyShapeStyle(Color.white),
+                 fallbackOpacity: 0.36
+             )
++            .multilineTextAlignment(.center)
+             .lineSpacing(5)
+             .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: isActive)
+ 
+@@ -113,10 +114,11 @@
+                 Text(translation)
+                     .font(.system(size: isActive ? fontSize * 0.62 : fontSize * 0.58))
+                     .foregroundStyle(.white.opacity(isActive ? 0.76 : 0.28))
++                    .multilineTextAlignment(.center)
+                     .lineSpacing(3)
+             }
+         }
+-        .frame(maxWidth: .infinity, alignment: .leading)
++        .frame(maxWidth: .infinity, alignment: .center)
+         .contentShape(Rectangle())
+         .onTapGesture {
+             SonicoveHaptics.tap()
 diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swift
 --- a/Sonicove/CodaNowPlayingView.swift
 +++ b/Sonicove/CodaNowPlayingView.swift
@@ -950,7 +1059,62 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
 diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 --- a/Sonicove/DiscoverView.swift
 +++ b/Sonicove/DiscoverView.swift
-@@ -2888,7 +2888,7 @@
+@@ -967,51 +967,11 @@
+     }
+ 
+     private func recommendSongRow(index: Int, song: Song) -> some View {
+-        Button {
++        // 推荐歌曲行原来是自己画的，没有左滑下载；统一换成 SongCell。
++        SongCell(song: song, playbackContext: dailySongs, playbackIndex: index) {
+             SonicoveHaptics.tap()
+             player.play(songs: dailySongs, startAt: index)
+-        } label: {
+-            HStack(spacing: 12) {
+-                ZStack(alignment: .topLeading) {
+-                    CoverImage(url: song.coverURL, song: song, size: 48, cornerRadius: 8)
+-                    Text("\(index + 1)")
+-                        .font(SonicoveFont.appFont(10, .bold, .rounded))
+-                        .foregroundStyle(.white)
+-                        .padding(.horizontal, 4)
+-                        .padding(.vertical, 1)
+-                        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+-                        .padding(3)
+-                }
+-                .frame(width: 48, height: 48)
+-                VStack(alignment: .leading, spacing: 3) {
+-                    HStack(spacing: 6) {
+-                        Text(song.name)
+-                            .font(SonicoveFont.appFont(15, .semibold))
+-                            .foregroundStyle(player.currentSong?.identityKey == song.identityKey ? Color.sonicoveAmber : Color.sonicoveLabel)
+-                            .lineLimit(1)
+-                        if showSongVIPBadge, song.isVIP {
+-                            Text("VIP")
+-                                .font(SonicoveFont.appFont(9, .bold))
+-                                .foregroundStyle(.white)
+-                                .padding(.horizontal, 5)
+-                                .padding(.vertical, 1.5)
+-                                .background(Capsule().fill(Color(red: 0.93, green: 0.25, blue: 0.22)))
+-                        }
+-                    }
+-                    Text(song.artists.isEmpty ? song.album : song.artists)
+-                        .font(SonicoveFont.appFont(12))
+-                        .foregroundStyle(Color.sonicoveComment)
+-                        .lineLimit(1)
+-                }
+-                Spacer(minLength: 8)
+-                Text(song.formattedDuration)
+-                    .font(SonicoveFont.appFont(11))
+-                    .foregroundStyle(Color.sonicoveComment)
+-            }
+-            .padding(.vertical, 7)
+-            .contentShape(Rectangle())
+-        }
+-        .buttonStyle(.plain)
++        }
+     }
+ 
+     // MARK: - 排行榜（竖排行列表）
+@@ -2888,7 +2848,7 @@
              errorMessage = nil
          }
          do {
@@ -3929,7 +4093,51 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
 --- a/Sonicove/PlayerView.swift
 +++ b/Sonicove/PlayerView.swift
-@@ -1799,7 +1799,7 @@
+@@ -1161,6 +1161,9 @@
+         }
+     }
+ 
++    /// iPad 横屏歌词字号放大系数（三种风格都放大）
++    private var ipadLyricFontScale: CGFloat { 1.25 }
++
+     @ViewBuilder
+     private func iPadLandscapeLyricsColumn(geo: GeometryProxy) -> some View {
+         Group {
+@@ -1170,7 +1173,9 @@
+                     lyrics: lyrics,
+                     primary: landscapeApplePrimaryColor,
+                     secondary: landscapeAppleSecondaryColor,
+-                    lyricOffset: CGFloat(lyricOffset)
++                    lyricOffset: CGFloat(lyricOffset),
++                    centered: true,
++                    fontScale: ipadLyricFontScale
+                 ) { line in
+                     SonicoveHaptics.tap()
+                     seekToLyric(line)
+@@ -1184,11 +1189,11 @@
+                     secondary: lyricDimColor,
+                     gradientStart: lyricGradStart,
+                     gradientEnd: lyricGradEnd,
+-                    baseFontSize: CGFloat(lyricFontSize) * CGFloat(lyricScale),
++                    baseFontSize: CGFloat(lyricFontSize) * CGFloat(lyricScale) * ipadLyricFontScale,
+                     lineSpacing: CGFloat(lyricLineSpacing),
+                     glowRadius: lyricGlowRadius,
+                     showTranslation: lyricTranslation,
+-                    alignment: lyricAlign,
++                    alignment: .center,
+                     offsetX: CGFloat(lyricOffsetX),
+                     anchor: lyricAnchor,
+                     glowColorOverride: lyricGlowColor,
+@@ -1218,7 +1223,7 @@
+             } else {
+                 ScrollViewReader { proxy in
+                     ScrollView(showsIndicators: false) {
+-                        LazyVStack(alignment: .leading, spacing: 34) {
++                        LazyVStack(alignment: .center, spacing: 34) {
+                             Color.clear.frame(height: max(vinylLyricsLineSlotHeight * CGFloat(VinylLayoutDefaults.lyricTopRows), vinylLyricsViewportHeight * 0.18))
+                             ForEach(lyrics.indices, id: \.self) { index in
+                                 vinylLyricLine(lyrics[index], index: index, isFocused: vinylCurrentVisualIndex == index, proxy: proxy)
+@@ -1799,7 +1804,7 @@
                      .font(SonicoveFont.appFont(12, .semibold))
                      .foregroundStyle(palette.secondary)
                      .lineLimit(1)
@@ -3938,6 +4146,52 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      .font(SonicoveFont.appFont(10))
                      .foregroundStyle(palette.secondary.opacity(0.85))
                      .lineLimit(1)
+@@ -2313,15 +2318,16 @@
+         let isSelected = vinylSelectedLyricIndex == index || (vinylIsDraggingLyrics && isFocused)
+         let visualFocus = isFocused || isSelected
+         let isActive = vinylCurrentLyricIndex == index
+-        return VStack(alignment: .leading, spacing: 3) {
+-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+-                Text(line.text.isEmpty ? " " : line.text)
+-                    .font(SonicoveFont.appFont(visualFocus ? 27 : 23, visualFocus ? .bold : .semibold))
+-                    .foregroundStyle(albumTitleForeground)
+-                    .opacity(visualFocus ? 1 : 0.36)
+-                    .fixedSize(horizontal: false, vertical: true)
+-                if isSelected {
+-                    Spacer(minLength: 8)
++        // iPad 上歌词字号统一放大一点
++        let padScale: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 1.2 : 1
++        return VStack(alignment: .center, spacing: 3) {
++            Text(line.text.isEmpty ? " " : line.text)
++                .font(SonicoveFont.appFont((visualFocus ? 27 : 23) * padScale, visualFocus ? .bold : .semibold))
++                .foregroundStyle(albumTitleForeground)
++                .opacity(visualFocus ? 1 : 0.36)
++                .fixedSize(horizontal: false, vertical: true)
++            if isSelected {
++                HStack(spacing: 10) {
+                     Text(sonicoveTimeString(line.time))
+                         .font(SonicoveFont.appFont(11, .semibold, .monospaced))
+                         .foregroundStyle(albumArtistForeground.opacity(0.82))
+@@ -2340,15 +2346,15 @@
+             }
+             if visualFocus, let translation = line.translation, !translation.isEmpty {
+                 Text(translation)
+-                    .font(SonicoveFont.appFont(15, .medium))
++                    .font(SonicoveFont.appFont(15 * padScale, .medium))
+                     .foregroundStyle(albumArtistForeground.opacity(0.68))
+                     .fixedSize(horizontal: false, vertical: true)
+             }
+         }
+-        .multilineTextAlignment(.leading)
+-        .frame(maxWidth: .infinity, alignment: .leading)
++        .multilineTextAlignment(.center)
++        .frame(maxWidth: .infinity, alignment: .center)
+         .contentShape(Rectangle())
+-        .scaleEffect(visualFocus ? 1.06 : 0.84, anchor: .leading)
++        .scaleEffect(visualFocus ? 1.06 : 0.84, anchor: .center)
+         .blur(radius: visualFocus ? 0 : 0.7)
+         .onTapGesture {
+             scheduleVinylLyricSelection(index)
 diff --git a/Sonicove/PlaylistView.swift b/Sonicove/PlaylistView.swift
 --- a/Sonicove/PlaylistView.swift
 +++ b/Sonicove/PlaylistView.swift
@@ -4565,20 +4819,56 @@ diff --git a/Sonicove/QQMusicAPI.swift b/Sonicove/QQMusicAPI.swift
 diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDiscoverView.swift
 --- a/Sonicove/Qishui/QishuiDiscoverView.swift
 +++ b/Sonicove/Qishui/QishuiDiscoverView.swift
-@@ -233,6 +233,13 @@
-                             .font(SonicoveFont.appFont(12, .medium))
-                             .foregroundStyle(Color.sonicoveComment)
-                             .frame(width: 22, alignment: .trailing)
-+                        // 榜单行也带上封面（汽水返回的 track 里有专辑封面，之前这里只显示了排名/歌名/时长）。
-+                        CoverImage(
-+                            url: song.coverURL,
-+                            song: song,
-+                            size: 42,
-+                            cornerRadius: 8
-+                        )
-                         VStack(alignment: .leading, spacing: 2) {
-                             Text(song.name)
-                                 .font(SonicoveFont.appFont(13.5, .medium))
+@@ -224,33 +224,24 @@
+                 refreshToken = UUID()
+             }
+             ForEach(Array(chartSongs.prefix(20).enumerated()), id: \.element.identityKey) { index, song in
+-                Button {
++                SongCell(
++                    song: song,
++                    playbackContext: chartSongs,
++                    playbackIndex: index
++                ) {
+                     player.play(songs: chartSongs, startAt: index)
+                     SonicoveHaptics.tap()
+-                } label: {
+-                    HStack(spacing: 10) {
+-                        Text("\(index + 1)")
+-                            .font(SonicoveFont.appFont(12, .medium))
+-                            .foregroundStyle(Color.sonicoveComment)
+-                            .frame(width: 22, alignment: .trailing)
+-                        VStack(alignment: .leading, spacing: 2) {
+-                            Text(song.name)
+-                                .font(SonicoveFont.appFont(13.5, .medium))
+-                                .foregroundStyle(Color.sonicoveLabel)
+-                                .lineLimit(1)
+-                            Text(song.artists)
+-                                .font(SonicoveFont.appFont(11))
+-                                .foregroundStyle(Color.sonicoveComment)
+-                                .lineLimit(1)
+-                        }
+-                        Spacer(minLength: 6)
+-                        Text(song.formattedDuration)
+-                            .font(SonicoveFont.appFont(11))
+-                            .foregroundStyle(Color.sonicoveComment)
+-                    }
+-                    .padding(.vertical, 5)
+-                }
+-                .buttonStyle(.plain)
++                }
++                .overlay(alignment: .topLeading) {
++                    Text("\(index + 1)")
++                        .font(SonicoveFont.appFont(11, .bold, .rounded))
++                        .foregroundStyle(.white)
++                        .padding(.horizontal, 5)
++                        .padding(.vertical, 1.5)
++                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
++                        .padding(4)
++                        .allowsHitTesting(false)
++                }
+             }
+         }
+     }
 diff --git a/Sonicove/Qishui/QishuiSupport.swift b/Sonicove/Qishui/QishuiSupport.swift
 --- a/Sonicove/Qishui/QishuiSupport.swift
 +++ b/Sonicove/Qishui/QishuiSupport.swift
@@ -4643,29 +4933,32 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
      }
  
      private var sourceName: String {
-@@ -424,7 +439,8 @@
+@@ -424,7 +439,9 @@
              lyrics: lyrics,
              primary: .white,
              secondary: .white.opacity(0.58),
 -            lyricOffset: 0
 +            lyricOffset: 0,
-+            centered: true
++            centered: true,
++            fontScale: UIDevice.current.userInterfaceIdiom == .pad ? 1.2 : 1
          ) { line in
              player.seekPrecisely(to: LyricTiming.seekTime(for: line, userOffset: 0))
          }
 diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackView.swift
 --- a/Sonicove/ReferencePlaybackView.swift
 +++ b/Sonicove/ReferencePlaybackView.swift
-@@ -1226,6 +1226,8 @@
+@@ -1226,6 +1226,10 @@
      let primary: Color
      let secondary: Color
      let lyricOffset: CGFloat
-+    /// 居中显示（唱片模式的全屏歌词用；iPad 苹果音乐样式保持左对齐）
++    /// 居中显示（唱片模式的全屏歌词、iPad 三种风格都用居中）
 +    var centered: Bool = false
++    /// 字号缩放（iPad 歌词字体卡大用）
++    var fontScale: CGFloat = 1
      let onTapLine: (LyricLine) -> Void
  
      @State private var lyricCenters: [UUID: CGFloat] = [:]
-@@ -1278,7 +1280,7 @@
+@@ -1278,7 +1282,7 @@
              } else {
                  ScrollViewReader { proxy in
                      ScrollView(showsIndicators: false) {
@@ -4674,7 +4967,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
                              Color.clear.frame(height: max(88, viewportHeight * 0.30))
                              ForEach(lyrics) { line in
                                  lyricLine(line, isFocused: line.id == currentVisualLyricID, proxy: proxy)
-@@ -1344,47 +1346,46 @@
+@@ -1344,47 +1348,46 @@
          let isSelected = selectedLyricID == line.id || (isDraggingLyrics && isFocused)
          let visualFocus = isFocused || isSelected
          let isActive = line.id == currentPlaybackLyricID
@@ -4736,7 +5029,8 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
              }
              if visualFocus, let translation = line.translation, !translation.isEmpty {
                  Text(translation)
-                     .font(SonicoveFont.appFont(15, .medium))
+-                    .font(SonicoveFont.appFont(15, .medium))
++                    .font(SonicoveFont.appFont(15 * fontScale, .medium))
                      .foregroundStyle(secondary.opacity(0.72))
 +                    .multilineTextAlignment(centered ? .center : .leading)
                      .fixedSize(horizontal: false, vertical: true)
@@ -4750,7 +5044,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
          .blur(radius: visualFocus ? 0 : 0.7)
          .onTapGesture {
              scheduleLyricSelection(line.id)
-@@ -1397,6 +1398,33 @@
+@@ -1397,6 +1400,33 @@
                  }
          )
          .animation(.spring(response: 0.28, dampingFraction: 0.88), value: visualFocus)
@@ -4763,7 +5057,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
 +            isPlaying: player.isPlaying,
 +            isActive: isActive,
 +            enabled: karaokeEnabled,
-+            font: SonicoveFont.appFont(visualFocus ? 27 : 23, visualFocus ? .bold : .semibold),
++            font: SonicoveFont.appFont((visualFocus ? 27 : 23) * fontScale, visualFocus ? .bold : .semibold),
 +            style: AnyShapeStyle(primary),
 +            fallbackOpacity: visualFocus ? 1 : 0.36
 +        )
@@ -5037,6 +5331,24 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
      /// 已加载热门搜索的 provider（避免切 tab 反复加载）
      @State private var hotLoadedProvider: SearchCatalogProvider?
      @State private var resultType: SearchResultType = .all
+@@ -849,7 +892,7 @@
+                                 Spacer(minLength: 8)
+                             }
+                             ForEach(Array(songResults.prefix(6).enumerated()), id: \.element.identityKey) { index, song in
+-                                SonicoveSearchSongRow(song: song) {
++                                SonicoveSearchSongRow(song: song, playbackContext: songResults, playbackIndex: index) {
+                                     SonicoveHaptics.tap()
+                                     player.play(songs: songResults, startAt: index)
+                                 }
+@@ -1060,7 +1103,7 @@
+                         .frame(maxWidth: .infinity, alignment: .leading)
+                         .padding(.vertical, 8)
+                         ForEach(Array(songResults.enumerated()), id: \.element.identityKey) { index, song in
+-                            SonicoveSearchSongRow(song: song) {
++                            SonicoveSearchSongRow(song: song, playbackContext: songResults, playbackIndex: index) {
+                                 SonicoveHaptics.tap()
+                                 player.play(songs: songResults, startAt: index)
+                             }
 @@ -1544,16 +1587,19 @@
      ) async -> [Song] {
          switch provider {
@@ -5152,11 +5464,80 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
              var seen = Set<String>()
              return all.filter {
                  let key = "\($0.name.localizedLowercase)|\($0.creatorName.localizedLowercase)"
+@@ -1723,6 +1780,8 @@
+ 
+ private struct SonicoveSearchSongRow: View {
+     let song: Song
++    var playbackContext: [Song] = []
++    var playbackIndex: Int?
+     let onTap: () -> Void
+     @AppStorage("sonicove.showSongVIPBadge") private var showSongVIPBadge = true
+ 
+@@ -1738,47 +1797,17 @@
+     }
+ 
+     var body: some View {
+-        Button(action: onTap) {
+-            HStack(spacing: 12) {
+-                CoverImage(url: song.coverURL, song: song, size: 56, cornerRadius: 10)
+-                VStack(alignment: .leading, spacing: 3) {
+-                    HStack(spacing: 7) {
+-                        Text(song.name)
+-                            .font(SonicoveFont.appFont(17, .semibold))
+-                            .foregroundStyle(Color.sonicoveLabel)
+-                            .lineLimit(1)
+-                            .truncationMode(.tail)
+-                        if showSongVIPBadge, song.isVIP {
+-                            Text("VIP")
+-                                .font(SonicoveFont.appFont(10, .bold))
+-                                .foregroundStyle(.white)
+-                                .padding(.horizontal, 6)
+-                                .padding(.vertical, 2)
+-                                .background(Capsule().fill(Color.red))
+-                        }
+-                    }
+-                    Text(song.artists.isEmpty ? song.album : song.artists)
+-                        .font(SonicoveFont.appFont(14))
+-                        .foregroundStyle(Color.sonicoveComment)
+-                        .lineLimit(1)
+-                        .truncationMode(.tail)
+-                    Text("来源：\(sourceName)")
+-                        .font(SonicoveFont.appFont(12))
+-                        .foregroundStyle(Color.sonicoveComment.opacity(0.72))
+-                        .lineLimit(1)
+-                }
+-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+-                Text(song.formattedDuration)
+-                    .font(SonicoveFont.appFont(14, .regular, .monospaced))
+-                    .foregroundStyle(Color.sonicoveComment)
+-            }
+-            .padding(.horizontal, 10)
+-            .padding(.vertical, 8)
+-            .contentShape(Rectangle())
+-        }
+-        .buttonStyle(.plain)
++        // 搜索歌曲行原来是自己画的，没有左滑下载；统一换成 SongCell，把来源平台附在艺人后面。
++        SongCell(
++            song: song,
++            playbackContext: playbackContext,
++            playbackIndex: playbackIndex,
++            onTap: onTap
++        )
+     }
+ }
++
++// MARK: - 专辑详情页内部区块样式（减少液态容器层数）
+ 
+ // MARK: - 专辑详情页内部区块样式（减少液态容器层数）
+ 
 diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 --- a/Sonicove/SongCell.swift
 +++ b/Sonicove/SongCell.swift
-@@ -18,7 +18,13 @@
+@@ -16,12 +16,55 @@
+     var playbackContext: [Song] = []
+     var playbackIndex: Int?
      var onTap: (() -> Void)?
++    /// 是否跟随系统默认 TabView 的列表行修饰（无需改）
  
      @State private var showAddToPlaylist = false
 +    @State private var showDownload = false
@@ -5169,7 +5550,67 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
  
      private var isCurrent: Bool {
          player.currentSong?.identityKey == song.identityKey
-@@ -74,9 +80,18 @@
++    }
++
++    /// 行右边缘：没左滑时显示时长；左滑后换成橙色的「下载」控件。
++    private var trailingContent: some View {
++        ZStack(alignment: .trailing) {
++            HStack(spacing: 8) {
++                Button {
++                    SonicoveHaptics.tap()
++                    showDownload = true
++                } label: {
++                    Label("下载", systemImage: "arrow.down.circle.fill")
++                        .font(SonicoveFont.appFont(13, .semibold))
++                        .foregroundStyle(.white)
++                        .padding(.horizontal, 12)
++                        .frame(height: 32)
++                        .background(Capsule().fill(Color.sonicoveAmber))
++                        .contentShape(Capsule())
++                }
++                .buttonStyle(.plain)
++                .accessibilityLabel("下载")
++            }
++            .opacity(swipeOffset < -8 ? 1 : 0)
++            .allowsHitTesting(swipeOffset < -8)
++
++            Group {
++                if isCurrent && player.isPlaying {
++                    NowPlayingIndicator()
++                } else {
++                    Text(song.formattedDuration)
++                        .font(SonicoveFont.appFont(12, .regular, .monospaced))
++                        .foregroundStyle(Color.sonicoveComment)
++                }
++            }
++            .opacity(swipeOffset < -8 ? 0 : 1)
++        }
++        .fixedSize(horizontal: true, vertical: false)
+     }
+ 
+     private var isNativeClean: Bool {
+@@ -60,23 +103,33 @@
+             }
+             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+             Spacer(minLength: 0)
+-            if isCurrent && player.isPlaying {
+-                NowPlayingIndicator()
+-            } else {
+-                Text(song.formattedDuration)
+-                    .font(SonicoveFont.appFont(12, .regular, .monospaced))
+-                    .foregroundStyle(Color.sonicoveComment)
++            trailingContent
++            if swipeOffset < -downloadRevealWidth + 2 {
++                Image(systemName: "chevron.left")
++                    .font(.system(size: 11, weight: .bold))
++                    .foregroundStyle(Color.sonicoveComment.opacity(0.55))
++                    .frame(width: 14, height: 30)
+             }
+         }
+         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+         .padding(.vertical, 6)
++        .padding(.horizontal, 8)
+         .contentShape(Rectangle())
          .scaleEffect(isCurrent ? 1.012 : 1)
          .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isCurrent)
          .onTapGesture {
@@ -5189,7 +5630,7 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
              Button {
                  player.playNext(song)
              } label: {
-@@ -109,20 +124,76 @@
+@@ -109,20 +162,59 @@
  
      var body: some View {
          let _ = theme.accent
@@ -5199,32 +5640,10 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 -                    .padding(.horizontal, 10)
 -                    .background {
 -                                            SonicoveGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous))
-+        ZStack(alignment: .trailing) {
-+            // 左滑后露出的下载按钮
-+            if swipeOffset < -4 {
-+                Button {
-+                    SonicoveHaptics.tap()
-+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) { swipeOffset = 0 }
-+                    showDownload = true
-+                } label: {
-+                    VStack(spacing: 3) {
-+                        Image(systemName: "arrow.down.circle.fill")
-+                            .font(.system(size: 19, weight: .semibold))
-+                        Text("下载")
-+                            .font(SonicoveFont.appFont(11, .semibold))
-                     }
+-                    }
 -            } else {
 -                rowContent
-+                    .foregroundStyle(.white)
-+                    .frame(width: downloadRevealWidth - 10, height: 52)
-+                    .background(
-+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-+                            .fill(Color.sonicoveAmber)
-+                    )
-+                    .padding(.trailing, 4)
-+                }
-+                .buttonStyle(.plain)
-             }
++        ZStack(alignment: .trailing) {
 +            Group {
 +                if glassRow || (isNativeClean && !suppressNativeCleanRowGlass) {
 +                    rowContent
@@ -5238,8 +5657,14 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 +            }
 +            .offset(x: swipeOffset)
 +            .simultaneousGesture(swipeToDownloadGesture)
-         }
++        }
 +        .clipped()
++        .background {
++            if swipeOffset < -4 {
++                RoundedRectangle(cornerRadius: 16, style: .continuous)
++                    .fill(Color.sonicoveAmber.opacity(0.10))
+             }
+         }
          .opacity(appeared ? 1 : 0)
          .offset(y: appeared ? 0 : 8)
          .animation(.easeOut(duration: 0.28), value: appeared)
@@ -6434,8 +6859,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.13"
-+        CURRENT_PROJECT_VERSION: "13"
++        MARKETING_VERSION: "0.0.14"
++        CURRENT_PROJECT_VERSION: "14"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
