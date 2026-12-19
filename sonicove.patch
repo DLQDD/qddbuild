@@ -1573,16 +1573,19 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
 diff --git a/Sonicove/Components.swift b/Sonicove/Components.swift
 --- a/Sonicove/Components.swift
 +++ b/Sonicove/Components.swift
-@@ -1908,6 +1908,8 @@
+@@ -1908,6 +1908,11 @@
      /// 额外动作（本地歌单的「添加歌曲」）
      var extraActionIcon: String? = nil
      var onExtraAction: (() -> Void)? = nil
++    /// 本地歌单头部更多菜单：重命名 / 更换封面
++    var onRename: (() -> Void)? = nil
++    var onChangeCover: (() -> Void)? = nil
 +    /// 下拉刷新（歌单 / 榜单详情页用）
 +    var onRefresh: (() async -> Void)? = nil
  
      @State private var searchText = ""
      @State private var showSearch = false
-@@ -2040,6 +2042,7 @@
+@@ -2040,6 +2045,7 @@
                  }
                  .ignoresSafeArea(edges: .top)
                  .sonicoveScrollIndicatorsHidden()
@@ -1590,7 +1593,43 @@ diff --git a/Sonicove/Components.swift b/Sonicove/Components.swift
  
                  // 浮在封面上的返回 / 搜索圆钮
                  HStack {
-@@ -2302,3 +2305,16 @@
+@@ -2058,6 +2064,35 @@
+                     }
+                     .buttonStyle(GlassPressButtonStyle(scale: 0.94))
+                     .accessibilityLabel("搜索歌单内歌曲")
++                    if onRename != nil || onChangeCover != nil {
++                        Menu {
++                            if let onRename {
++                                Button {
++                                    SonicoveHaptics.tap()
++                                    onRename()
++                                } label: {
++                                    Label("重命名", systemImage: "pencil")
++                                }
++                            }
++                            if let onChangeCover {
++                                Button {
++                                    SonicoveHaptics.tap()
++                                    onChangeCover()
++                                } label: {
++                                    Label("更换封面", systemImage: "photo")
++                                }
++                            }
++                        } label: {
++                            Image(systemName: "ellipsis")
++                                .font(.system(size: 19, weight: .bold))
++                                .foregroundStyle(Color.sonicoveAmber)
++                                .frame(width: 42, height: 42)
++                                .background { SonicoveGlass(shape: Circle(), forceLiquid: true) }
++                                .contentShape(Circle())
++                        }
++                        .buttonStyle(GlassPressButtonStyle(scale: 0.94))
++                        .accessibilityLabel("更多")
++                    }
+                 }
+                 .padding(.horizontal, 16)
+                 .padding(.top, geo.safeAreaInsets.top + 2)
+@@ -2302,3 +2337,16 @@
          modifier(SonicovePullToRefresh(threshold: threshold, action: action))
      }
  }
@@ -1883,7 +1922,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
 --- a/Sonicove/DownloadManager.swift
 +++ b/Sonicove/DownloadManager.swift
-@@ -203,8 +203,16 @@
+@@ -203,13 +203,91 @@
              throw SongDownloadError.invalidAudio
          }
  
@@ -1901,7 +1940,82 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
          let destination = directory.appendingPathComponent(fileName)
          try? FileManager.default.removeItem(at: destination)
          try FileManager.default.moveItem(at: tempURL, to: destination)
-@@ -226,6 +234,66 @@
++        // 下载完成：按需同目录保存同名 .lrc 歌词（设置项：sonicove.download.saveLyric，默认开）
++        await SongLyricsFetcher.saveIfEnabled(for: song, nextTo: destination)
+         progress?(1)
+         return destination
++    }
++}
++
++// MARK: - 下载时同步保存 .lrc 歌词
++
++/// 拉取一首歌的标准 LRC 文本，写在与音频同名（同目录）的 `.lrc` 文件里。
++enum SongLyricsFetcher {
++    static let saveLyricKey = "sonicove.download.saveLyric"
++
++    static var isEnabled: Bool {
++        (UserDefaults.standard.object(forKey: saveLyricKey) as? Bool) ?? true
++    }
++
++    static func lrcURL(for audioURL: URL) -> URL {
++        audioURL.deletingPathExtension().appendingPathExtension("lrc")
++    }
++
++    /// 按平台拉取歌词原文（保留时间轴标签的标准 LRC）。拿不到返回 nil。
++    static func lyricText(for song: Song) async -> String? {
++        switch song.source {
++        case .kugou:
++            guard let hash = song.kugouHash, !hash.isEmpty else { return nil }
++            let payload = await KugouMusicAPI.shared.lyricPayload(
++                hash: hash,
++                duration: song.duration,
++                keyword: "\(song.name) \(song.artists)"
++            )
++            let text = payload.lrc.trimmingCharacters(in: .whitespacesAndNewlines)
++            return text.isEmpty ? nil : payload.lrc
++        case .qq:
++            guard let mid = song.qqMid, !mid.isEmpty,
++                  let payload = try? await QQMusicAPI.shared.lyricPayload(songmid: mid),
++                  let lrc = payload.lrc,
++                  !lrc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
++            return lrc
++        case .kuwo, .migu:
++            guard let text = try? await AdditionalCatalogSearchAPI.lyric(for: song),
++                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
++            return text
++        case .qishui:
++            guard let track = song.qishuiTrackID, !track.isEmpty,
++                  let text = try? await QishuiService.lyric(trackID: track),
++                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
++            return text
++        case .netease:
++            guard let result = try? await NetEaseAPI.shared.lyricWithTranslation(id: song.id),
++                  let lrc = result.lrc,
++                  !lrc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
++            return lrc
++        }
++    }
++
++    /// 与下载音频同目录同名写一个 `.lrc`；设置关掉或无歌词时不写。
++    static func saveIfEnabled(for song: Song, nextTo audioURL: URL) async {
++        guard isEnabled else { return }
++        guard let raw = await lyricText(for: song) else { return }
++        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !text.isEmpty else { return }
++        let url = lrcURL(for: audioURL)
++        try? text.write(to: url, atomically: true, encoding: .utf8)
++    }
++
++    /// 读取与本地音频同名的 `.lrc`（下载后离线播也能显示歌词）。
++    static func localLyric(for audioURL: URL) -> String? {
++        let url = lrcURL(for: audioURL)
++        guard let text = try? String(contentsOf: url, encoding: .utf8),
++              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
++        return text
+     }
+ }
+ 
+@@ -226,6 +304,66 @@
              return sonicoveLocalized("下载失败（HTTP \(code)）", "Download failed (HTTP \(code))")
          case .invalidAudio:
              return sonicoveLocalized("返回内容不是有效音频", "Response is not valid audio")
@@ -1968,7 +2082,7 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
          }
      }
  }
-@@ -242,6 +310,25 @@
+@@ -242,6 +380,25 @@
      let quality: String
      let bytes: Int
      let createdAt: Date
@@ -1994,7 +2108,7 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
  }
  
  @MainActor
-@@ -283,13 +370,40 @@
+@@ -283,13 +440,40 @@
          return dir
      }
  
@@ -2042,7 +2156,7 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
      }
  
      func add(record: DownloadRecord) {
-@@ -312,13 +426,14 @@
+@@ -312,13 +496,14 @@
              return false
          }
          let size = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? Int) ?? 0
@@ -2058,7 +2172,16 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
              bytes: size,
              createdAt: Date()
          ))
-@@ -346,6 +461,52 @@
+@@ -332,6 +517,8 @@
+     func remove(record: DownloadRecord) {
+         let url = directory().appendingPathComponent(record.fileName)
+         try? FileManager.default.removeItem(at: url)
++        // 同名 .lrc 歌词随音频一起删除
++        try? FileManager.default.removeItem(at: SongLyricsFetcher.lrcURL(for: url))
+         records.removeAll { $0.identityKey == record.identityKey }
+         save()
+     }
+@@ -346,6 +533,52 @@
          guard let data = defaults.data(forKey: key),
                let saved = try? JSONDecoder().decode([DownloadRecord].self, from: data) else { return }
          records = saved
@@ -2111,7 +2234,7 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
      }
  }
  
-@@ -446,9 +607,10 @@
+@@ -446,9 +679,10 @@
                          artists: song.artists,
                          album: song.album,
                          fileName: url.lastPathComponent,
@@ -2124,7 +2247,7 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
                      ))
                      self.update(song: song, state: .finished)
                      self.currentProgress = 1
-@@ -804,6 +966,7 @@
+@@ -804,6 +1038,7 @@
  
  struct DownloadManagerSheet: View {
      @EnvironmentObject private var theme: ThemeStore
@@ -2132,7 +2255,7 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
      @Environment(\.dismiss) private var dismissAction
      @ObservedObject private var store = DownloadStore.shared
      @ObservedObject private var batch = BatchDownloader.shared
-@@ -875,7 +1038,7 @@
+@@ -875,7 +1110,7 @@
              Button(sonicoveLocalized("取消", "Cancel"), role: .cancel) {}
          } message: {
              Text(sonicoveLocalized(
@@ -2141,7 +2264,7 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
                  "New downloads are saved under the app folder in Files."
              ))
          }
-@@ -1208,6 +1371,18 @@
+@@ -1208,6 +1443,18 @@
          .frame(maxWidth: .infinity, maxHeight: .infinity)
      }
  
@@ -2160,7 +2283,7 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
      private func row(_ record: DownloadRecord) -> some View {
          HStack(spacing: 12) {
              if isSelecting {
-@@ -1238,12 +1413,15 @@
+@@ -1238,12 +1485,15 @@
          .padding(.vertical, 6)
          .contentShape(Rectangle())
          .onTapGesture {
@@ -2301,7 +2424,51 @@ diff --git a/Sonicove/KaraokeLyricText.swift b/Sonicove/KaraokeLyricText.swift
 diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
 --- a/Sonicove/KugouMusicAPI.swift
 +++ b/Sonicove/KugouMusicAPI.swift
-@@ -966,14 +966,13 @@
+@@ -128,22 +128,29 @@
+                 "userid": Int(auth.userId) ?? 0,
+                 "token": auth.token,
+             ]
+-            let response = try await gatewayRequest(
+-                "/v7/get_all_list",
+-                method: "POST",
+-                params: [
+-                    "total_ver": "979",
+-                    "type": "2",
+-                    "page": "\(page)",
+-                    "pagesize": "\(pageSize)",
+-                    "userid": auth.userId,
+-                    "token": auth.token,
+-                ],
+-                data: dataBody,
+-                headers: ["x-router": "cloudlist.service.kugou.com"]
+-            )
++            // 与 KuGouMusicApi 的 user_playlist 一致：标准版配置（appid 1005 / clientver 20489 / OIlw 签名盐）
++            // 旧实现用了 lite 配置（3116/11440）导致 get_all_list 被拒（无歌单 / 同步失败）。
++            let response: RawResponse
++            do {
++                response = try await upstreamRequest(
++                    "/v7/get_all_list",
++                    method: "POST",
++                    params: [
++                        "plat": "1",
++                        "userid": "\(Int(auth.userId) ?? 0)",
++                        "token": auth.token,
++                    ],
++                    data: dataBody,
++                    headers: ["x-router": "cloudlist.service.kugou.com"]
++                )
++            } catch {
++                SonicoveLogger.shared.log("酷狗歌单同步：upstream get_all_list 失败 page=\(page) \(error.localizedDescription)", level: .error)
++                throw error
++            }
+             let json = response.json
++            let status = Self.deepInt(json, names: ["status"])
+             let raw = Self.deepArrays(json, names: ["lists", "list", "info", "data", "listinfo", "collection_list", "playlist"])
++            SonicoveLogger.shared.log("酷狗歌单同步分页：page=\(page) status=\(status) raw=\(raw.count)", level: .debug)
+             let pageItems = raw.compactMap { item -> Playlist? in
+                 guard let playlist = Self.mapPlaylist(item), seen.insert(playlist.id).inserted else { return nil }
+                 return playlist
+@@ -966,14 +973,13 @@
  
      private func upstreamRankSongs(rankID: Int, limit: Int) async throws -> [Song] {
          let target = max(limit, 1)
@@ -2319,7 +2486,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
              let response = try await upstreamRequest(
                  "/openapi/kmr/v2/rank/audio",
                  method: "POST",
-@@ -1002,8 +1001,7 @@
+@@ -1002,8 +1008,7 @@
                  songs.append(song)
                  if songs.count >= target { return Array(songs.prefix(target)) }
              }
@@ -2329,7 +2496,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
              if songs.count == before { break }
          }
  
-@@ -1011,7 +1009,7 @@
+@@ -1011,7 +1016,7 @@
      }
  
      /// 酷狗官方排行榜歌曲。
@@ -2338,7 +2505,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          let target = max(limit, 1)
          let upstream = (try? await upstreamRankSongs(rankID: rankID, limit: target)) ?? []
          if !upstream.isEmpty {
-@@ -1332,16 +1330,17 @@
+@@ -1332,16 +1337,17 @@
      private func modernPlaylistSongs(globalCollectionID: String) async throws -> [Song] {
          let pageSize = 300
          let maxSongs = 10_000
@@ -2358,7 +2525,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
                      "plat": "1",
                      "type": "1",
                      "mode": "1",
-@@ -1357,16 +1356,21 @@
+@@ -1357,16 +1363,21 @@
              )
              let batch = raw.compactMap(Self.mapCompleteTrack)
              SonicoveLogger.shared.log(
@@ -2383,7 +2550,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
  
          SonicoveLogger.shared.log(
              "酷狗新版歌单歌曲：globalID=\(globalCollectionID) 最终返回 \(result.count) 首",
-@@ -1375,14 +1379,14 @@
+@@ -1375,14 +1386,14 @@
          return result
      }
  
@@ -2400,7 +2567,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
             let completed = try? await completePlaybackMetadata(for: song) {
              primary = completed.kugouHash ?? primary
              qualityHashes = completed.kugouQualityHashes ?? qualityHashes
-@@ -1390,16 +1394,16 @@
+@@ -1390,16 +1401,16 @@
              albumId = completed.kugouAlbumId ?? albumId
              SonicoveLogger.shared.log("酷狗播放元数据补齐：\(song.name) hash=\((primary ?? "").isEmpty ? "无" : "有") albumAudioId=\(albumAudioId ?? "")", level: .debug)
          }
@@ -2420,7 +2587,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          let auth = KugouMusicAuth.shared
          let vipTypes = Self.vipTypeCandidates(auth.vipType, loggedIn: auth.isLoggedIn)
          var lastCode = 0
-@@ -1414,17 +1418,19 @@
+@@ -1414,17 +1425,19 @@
                  SonicoveLogger.shared.log("酷狗 KuGouMusicApi 播放地址命中：hash=\(hash.prefix(8))", level: .debug)
                  return url
              }
@@ -2450,7 +2617,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
                  }
              }
              // 酷狗新版客户端使用 v5/url。旧版 i/v2 在部分新曲和会员曲目上
-@@ -1442,10 +1448,13 @@
+@@ -1442,10 +1455,13 @@
                      return url
                  }
              }
@@ -2468,7 +2635,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          }
          let vipTypeText = vipTypes.map(String.init).joined(separator: "/")
          SonicoveLogger.shared.log("酷狗播放地址为空：hash候选=\(hashes.count) vipType=\(vipTypeText) 已登录=\(auth.isLoggedIn ? "是" : "否") token=\(auth.token.isEmpty ? "无" : "有") dfid=\(auth.dfid.isEmpty ? "无" : "有") status=\(lastStatus) code=\(lastCode)", level: .debug)
-@@ -1746,7 +1755,16 @@
+@@ -1746,7 +1762,16 @@
          let isKRC = integer(first["krctype"]) == 1 && integer(first["contenttype"]) != 1
          let raw = await download(isKRC ? "krc" : "lrc")
          if isKRC, let raw, let decoded = Self.decodeKRC(raw) {
@@ -2486,7 +2653,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          }
          if isKRC, let lrcData = await download("lrc"),
             let lrc = String(data: lrcData, encoding: .utf8), !lrc.isEmpty {
-@@ -1754,6 +1772,35 @@
+@@ -1754,6 +1779,35 @@
          }
          let lrc = raw.flatMap { String(data: $0, encoding: .utf8) } ?? ""
          return LyricPayload(lrc: lrc, krc: nil)
@@ -2522,7 +2689,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
      }
  
      private static func decodeKRC(_ data: Data) -> (lrc: String, krc: String?)? {
-@@ -2251,6 +2298,9 @@
+@@ -2251,6 +2305,9 @@
  
      private static func mapCompleteTrack(_ raw: [String: Any]) -> Song? {
          var normalized = raw
@@ -2532,7 +2699,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          if normalized["singername"] == nil,
             let authors = raw["authors"] as? [[String: Any]] {
              let names = authors.compactMap { author -> String? in
-@@ -2259,16 +2309,27 @@
+@@ -2259,16 +2316,27 @@
              }
              if !names.isEmpty { normalized["singername"] = names.joined(separator: " / ") }
          }
@@ -2565,7 +2732,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          normalized["pay_type"] = raw["PayType"] ?? raw["Privilege"] ?? raw["pay_type"]
          normalized["feetype"] = raw["FeeType"] ?? raw["feetype"]
          normalized["privilege"] = raw["Privilege"] ?? raw["privilege"]
-@@ -2326,7 +2387,11 @@
+@@ -2326,7 +2394,11 @@
              string(raw["pic"] ?? raw["img"] ?? raw["image"] ?? raw["cover"] ?? raw["album_sizable_cover"] ?? raw["sizable_cover"] ?? trans["union_cover"])
                  .replacingOccurrences(of: "{size}", with: "300")
          )
@@ -2578,7 +2745,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          let seconds = durRaw > 1000 ? durRaw / 1000.0 : durRaw
          return Song(
              id: stable,
-@@ -2414,11 +2479,43 @@
+@@ -2414,11 +2486,43 @@
      }
  
      private static func qualityHashes(raw: [String: Any], trans: [String: Any]) -> [String: String] {
@@ -2626,7 +2793,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          ]
          var result: [String: String] = [:]
          for (key, value) in values where !value.isEmpty {
-@@ -2427,8 +2524,25 @@
+@@ -2427,8 +2531,25 @@
          return result
      }
  
@@ -2831,12 +2998,96 @@ diff --git a/Sonicove/LXScriptSourceRunner.swift b/Sonicove/LXScriptSourceRunner
          if let cached = cache[key] { return cached }
          guard let runtime = SonicoveLXScriptRuntime(source: source, script: script) else { return nil }
          cache[key] = runtime
+diff --git a/Sonicove/LocalLibraryStore.swift b/Sonicove/LocalLibraryStore.swift
+--- a/Sonicove/LocalLibraryStore.swift
++++ b/Sonicove/LocalLibraryStore.swift
+@@ -1,4 +1,5 @@
+ import Foundation
++import UIKit
+ 
+ /// 本地歌单（保存在设备本机，不依赖任何平台账号）
+ struct LocalPlaylist: Identifiable, Codable, Hashable {
+@@ -91,6 +92,30 @@
+         playlists[idx].name = name
+     }
+ 
++    /// 更换本地歌单封面：把用户选的照片归一化成 JPEG 存到 Documents/LocalPlaylistCovers/<id>.jpg，
++    /// 并把本地 file URL 写回 playlist.coverURL（CoverImage 已支持本地图 URL，覆盖安装不丢）。
++    @discardableResult
++    func setCover(_ data: Data, for id: UUID) -> Bool {
++        guard let idx = playlists.firstIndex(where: { $0.id == id }), let image = UIImage(data: data) else { return false }
++        let side: CGFloat = 600
++        let longest = max(image.size.width, image.size.height, 1)
++        let scale = min(1, side / longest)
++        let target = CGSize(width: max(1, image.size.width * scale), height: max(1, image.size.height * scale))
++        let format = UIGraphicsImageRendererFormat()
++        format.opaque = true
++        let rendered = UIGraphicsImageRenderer(size: target, format: format).image { _ in
++            image.draw(in: CGRect(origin: .zero, size: target))
++        }
++        guard let jpeg = rendered.jpegData(compressionQuality: 0.86) else { return false }
++        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return false }
++        let dir = documents.appendingPathComponent("LocalPlaylistCovers", isDirectory: true)
++        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
++        let url = dir.appendingPathComponent("\(id.uuidString).jpg")
++        do { try jpeg.write(to: url, options: .atomic) } catch { return false }
++        playlists[idx].coverURL = url
++        return true
++    }
++
+     /// 调整本地歌单顺序，顺序会随歌单一起持久化。
+     func movePlaylist(id: UUID, offset: Int) {
+         guard let index = playlists.firstIndex(where: { $0.id == id }) else { return }
 diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
 --- a/Sonicove/LocalMusicSection.swift
 +++ b/Sonicove/LocalMusicSection.swift
-@@ -4,12 +4,39 @@
+@@ -3,13 +3,83 @@
+ 
  // MARK: - 本地音乐库区块（音乐库页面顶部：本机歌单，可新建 / 播放 / 添加歌曲）
  
++/// 红心歌单（我喜欢的音乐）自定义顺序：按 identityKey 保存，拖动或「上移 / 下移」后持久化。
++final class LikedSongsOrderStore: ObservableObject {
++    static let shared = LikedSongsOrderStore()
++
++    @Published private var order: [String]
++    private let defaults = UserDefaults.standard
++    private let key = "sonicove.likedSongsOrder.v1"
++
++    private init() {
++        order = (defaults.array(forKey: key) as? [String]) ?? []
++    }
++
++    /// 按已保存顺序排列；未记录的新歌按原顺序补在后面。
++    func ordered(_ songs: [Song]) -> [Song] {
++        var byKey: [String: Song] = [:]
++        for song in songs where byKey[song.identityKey] == nil { byKey[song.identityKey] = song }
++        var result: [Song] = []
++        var used = Set<String>()
++        for key in order {
++            if let song = byKey[key], used.insert(key).inserted { result.append(song) }
++        }
++        for song in songs where used.insert(song.identityKey).inserted { result.append(song) }
++        return result
++    }
++
++    func save(_ songs: [Song]) {
++        order = songs.map(\.identityKey)
++        defaults.set(order, forKey: key)
++    }
++
++    /// 把某首红心歌曲上下移动一位（用于长按菜单的上移 / 下移）。
++    @discardableResult
++    func move(_ song: Song, in songs: [Song], offset: Int) -> [Song] {
++        guard let index = songs.firstIndex(where: { $0.identityKey == song.identityKey }) else { return songs }
++        let destination = index + offset
++        guard songs.indices.contains(destination) else { return songs }
++        var reordered = songs
++        reordered.swapAt(index, destination)
++        save(reordered)
++        return reordered
++    }
++}
++
  struct LocalMusicSection: View {
 +    /// 同步歌单可选平台：先按用户在「平台排序」里的手动顺序，再补齐未纳入排序的平台。
 +    /// （目前只有网易云 / QQ / 酷狗 / 汽水有账号，酷我 / 咪咕无账号体系，选中后只会提示未登录。）
@@ -2874,7 +3125,74 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
      }
  
      @ObservedObject private var store = LocalLibraryStore.shared
-@@ -292,75 +319,110 @@
+@@ -29,6 +99,12 @@
+     @State private var showSyncPicker = false
+     @State private var showLikedSongs = false
+     @State private var selectedSyncTargets: Set<SyncTarget> = []
++    /// 本地歌单长按菜单：重命名 / 更换封面
++    @State private var renameTargetID: UUID?
++    @State private var renamePlaylistText = ""
++    @State private var showRenamePlaylistDialog = false
++    @State private var coverTargetID: UUID?
++    @State private var showCoverPicker = false
+ 
+     /// 我喜欢的音乐（红心收藏，本机保存，登录网易云后同步）
+     private var favoritesCard: some View {
+@@ -153,6 +229,19 @@
+                 .buttonStyle(.plain)
+                 .contextMenu {
+                     Button {
++                        renameTargetID = playlist.id
++                        renamePlaylistText = playlist.name
++                        showRenamePlaylistDialog = true
++                    } label: {
++                        Label("重命名", systemImage: "pencil")
++                    }
++                    Button {
++                        coverTargetID = playlist.id
++                        showCoverPicker = true
++                    } label: {
++                        Label("更换封面", systemImage: "photo")
++                    }
++                    Button {
+                         store.movePlaylist(id: playlist.id, offset: -1)
+                     } label: {
+                         Label("移到前面", systemImage: "arrow.up")
+@@ -275,6 +364,23 @@
+             LocalPlaylistOrderSheet()
+                 .environmentObject(theme)
+         }
++        .alert("重命名歌单", isPresented: $showRenamePlaylistDialog) {
++            TextField("歌单名称", text: $renamePlaylistText)
++            Button("保存") {
++                let name = renamePlaylistText.trimmingCharacters(in: .whitespacesAndNewlines)
++                guard !name.isEmpty, let id = renameTargetID else { return }
++                store.renamePlaylist(id: id, name: name)
++            }
++            Button("取消", role: .cancel) {}
++        }
++        .sheet(isPresented: $showCoverPicker) {
++            WallpaperPhotoPicker(allowsMultiple: false) { data in
++                guard let id = coverTargetID else { return }
++                if store.setCover(data, for: id) {
++                    ToastCenter.shared.show("已更换歌单封面")
++                }
++            }
++        }
+         .sheet(item: $selected) { playlist in
+             LocalPlaylistDetailSheet(playlistID: playlist.id)
+                 .environmentObject(player)
+@@ -284,83 +390,118 @@
+ 
+     private func sync(targets: Set<SyncTarget>) async {
+         guard !syncing else { return }
+-        guard targets.count >= 2 else {
+-            ToastCenter.shared.show("至少选择两个平台")
++        guard !targets.isEmpty else {
++            ToastCenter.shared.show(sonicoveLocalized("请先选择一个平台", "Select a platform first"))
+             return
+         }
+         syncing = true
          syncMessage = ""
          var songs: [Song] = []
          var details: [String] = []
@@ -3048,7 +3366,15 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
          let added = store.syncSongs(unique, intoPlaylistNamed: playlistName)
          syncing = false
          syncMessage = details.joined(separator: NSLocalizedString("，", comment: "")) + String(format: NSLocalizedString("；合计 %d 首", comment: ""), unique.count)
-@@ -423,7 +485,7 @@
+@@ -416,14 +557,14 @@
+     let onConfirm: () -> Void
+ 
+     private var canConfirm: Bool {
+-        selectedTargets.count >= 2
++        !selectedTargets.isEmpty
+     }
+ 
+     var body: some View {
          SonicoveNavigationStack {
              List {
                  Section {
@@ -3057,7 +3383,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
                          Toggle(isOn: Binding(
                              get: { selectedTargets.contains(target) },
                              set: { isSelected in
-@@ -434,7 +496,16 @@
+@@ -434,13 +575,22 @@
                                  }
                              }
                          )) {
@@ -3075,7 +3401,14 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
                          }
                      }
                  } header: {
-@@ -461,12 +532,15 @@
+                     Text("同步平台")
+                 } footer: {
+-                    Text(LocalizedStringKey(canConfirm ? "所选平台的喜欢歌曲会合并到同一个本地歌单。" : "至少选择两个平台。"))
++                    Text(LocalizedStringKey(canConfirm ? "所选平台的喜欢歌曲会合并到同一个本地歌单（可只选一个平台）。" : "至少选择一个平台。"))
+                 }
+             }
+             .navigationTitle("一键同步歌单")
+@@ -461,12 +611,15 @@
          .modifier(SonicoveSheetModifier(detents: [.fraction(0.5)], dragIndicator: true))
      }
  
@@ -3096,6 +3429,114 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
      }
  }
  
+@@ -488,6 +641,7 @@
+     @State private var showSearchAdd = false
+     @State private var showRename = false
+     @State private var renameText = ""
++    @State private var showCoverPicker = false
+     @State private var playlistSearchText = ""
+     @State private var multiSelectMode = false
+     @State private var selectedSongKeys: Set<String> = []
+@@ -639,7 +793,12 @@
+                         countText: sonicoveLocalSongCountText(playlist.songs.count),
+                         songs: playlist.songs,
+                         extraActionIcon: "plus",
+-                        onExtraAction: { showSearchAdd = true }
++                        onExtraAction: { showSearchAdd = true },
++                        onRename: {
++                            renameText = playlist.name
++                            showRename = true
++                        },
++                        onChangeCover: { showCoverPicker = true }
+                     )
+                 } else {
+                     EmptyStateView(icon: "music.note.list", text: "歌单不存在或已删除")
+@@ -654,6 +813,13 @@
+         }
+         .sheet(item: $exportFile) { item in
+             ShareSheet(items: [item.url])
++        }
++        .sheet(isPresented: $showCoverPicker) {
++            WallpaperPhotoPicker(allowsMultiple: false) { data in
++                if store.setCover(data, for: playlistID) {
++                    ToastCenter.shared.show("已更换歌单封面")
++                }
++            }
+         }
+         .alert("重命名歌单", isPresented: $showRename) {
+             TextField("歌单名称", text: $renameText)
+@@ -1014,12 +1180,19 @@
+     @EnvironmentObject private var favorites: FavoritesStore
+     @EnvironmentObject private var theme: ThemeStore
+     @Environment(\.dismiss) private var dismiss
++    @ObservedObject private var orderStore = LikedSongsOrderStore.shared
++    @State private var editMode: EditMode = .inactive
+ 
+     /// 三个平台的红心歌曲按 identityKey 去重合并
+-    private var songs: [Song] {
++    private var mergedSongs: [Song] {
+         var seen = Set<String>()
+         let merged = favorites.neteaseFavoriteSongs + favorites.qqFavoriteSongs + favorites.kugouFavoriteSongs
+         return merged.filter { seen.insert($0.identityKey).inserted }
++    }
++
++    /// 按用户自定义的顺序排列（自己拖动 / 上移下移）
++    private var songs: [Song] {
++        orderStore.ordered(mergedSongs)
+     }
+ 
+     var body: some View {
+@@ -1032,12 +1205,33 @@
+                     List {
+                         ForEach(Array(songs.enumerated()), id: \.element.identityKey) { index, song in
+                             SongCell(song: song) {
++                                guard editMode != .active else { return }
+                                 player.play(songs: songs, startAt: index)
+                             }
+                             .listRowBackground(Color.clear)
+                             .listRowSeparator(.hidden)
+-                        }
+-                    }
++                            .contextMenu {
++                                Button {
++                                    SonicoveHaptics.tap()
++                                    orderStore.move(song, in: songs, offset: -1)
++                                } label: {
++                                    Label("上移", systemImage: "arrow.up")
++                                }
++                                Button {
++                                    SonicoveHaptics.tap()
++                                    orderStore.move(song, in: songs, offset: 1)
++                                } label: {
++                                    Label("下移", systemImage: "arrow.down")
++                                }
++                            }
++                        }
++                        .onMove { offsets, destination in
++                            var reordered = songs
++                            reordered.move(fromOffsets: offsets, toOffset: destination)
++                            orderStore.save(reordered)
++                        }
++                    }
++                    .environment(\.editMode, $editMode)
+                     .sonicoveScrollContentBackgroundHidden()
+                     .listStyle(.plain)
+                 }
+@@ -1047,6 +1241,14 @@
+             .toolbar {
+                 ToolbarItem(placement: .cancellationAction) {
+                     Button("关闭") { dismiss() }
++                }
++                ToolbarItem(placement: .confirmationAction) {
++                    Button(editMode == .active ? "完成" : "排序") {
++                        withAnimation(.easeInOut(duration: 0.2)) {
++                            editMode = editMode == .active ? .inactive : .active
++                        }
++                    }
++                    .disabled(songs.isEmpty)
+                 }
+             }
+         }
 diff --git a/Sonicove/LockScreenLyricsManager.swift b/Sonicove/LockScreenLyricsManager.swift
 new file mode 100644
 --- /dev/null
@@ -5351,7 +5792,37 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          .blur(radius: visualFocus ? 0 : 0.7)
          .onTapGesture {
              scheduleVinylLyricSelection(index)
-@@ -5608,6 +5616,8 @@
+@@ -5173,8 +5181,16 @@
+             cacheKey = "qq:\(song.qqMid ?? song.identityKey)"
+         } else if song.source == .kuwo || song.source == .migu {
+             cacheKey = "\(song.source.rawValue):\(song.id)"
++        } else if song.source == .qishui {
++            cacheKey = "qishui:\(song.qishuiTrackID ?? song.identityKey)"
+         } else {
+             cacheKey = "netease:\(song.id)"
++        }
++        // 已下载到本机的歌曲：优先读同目录同名 .lrc（离线可用，不再为这首再联一次网）。
++        if let local = song.localFileURL, FileManager.default.fileExists(atPath: local.path),
++           let localLRC = SongLyricsFetcher.localLyric(for: local) {
++            apply(LyricParser.parse(localLRC))
++            return
+         }
+         if let cached = LyricsCache.shared.value(for: cacheKey) {
+             apply(LyricParser.parse(
+@@ -5200,6 +5216,12 @@
+             }
+         } else if song.source == .kuwo || song.source == .migu {
+             if let lrc = try? await AdditionalCatalogSearchAPI.lyric(for: song), !lrc.isEmpty {
++                apply(LyricParser.parse(lrc))
++                LyricsCache.shared.save(lyric: lrc, translation: nil, for: cacheKey)
++            }
++        } else if song.source == .qishui {
++            if let track = song.qishuiTrackID, !track.isEmpty,
++               let lrc = try? await QishuiService.lyric(trackID: track), !lrc.isEmpty {
+                 apply(LyricParser.parse(lrc))
+                 LyricsCache.shared.save(lyric: lrc, translation: nil, for: cacheKey)
+             }
+@@ -5608,6 +5630,8 @@
      var tiltY: CGFloat = 0
      /// 歌词进度偏移（秒）：正数提前、负数延后
      var lyricOffset: CGFloat = 0
@@ -5360,7 +5831,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
      let onTapLine: (LyricLine) -> Void
  
      /// 长按歌词进入多选复制模式（可多选 / 全选复制）
-@@ -5844,8 +5854,9 @@
+@@ -5844,8 +5868,9 @@
                  .blur(radius: blurRadius)
                  .scaleEffect(isFocused ? 1.05 : 1, anchor: .leading)
                  .multilineTextAlignment(alignment == .leading ? .leading : .center)
@@ -8671,8 +9142,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.24"
-+        CURRENT_PROJECT_VERSION: "24"
++        MARKETING_VERSION: "0.0.25"
++        CURRENT_PROJECT_VERSION: "25"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
