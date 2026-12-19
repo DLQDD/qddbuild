@@ -1543,16 +1543,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
 diff --git a/Sonicove/Components.swift b/Sonicove/Components.swift
 --- a/Sonicove/Components.swift
 +++ b/Sonicove/Components.swift
-@@ -1634,6 +1634,8 @@
-     private init() {}
- 
-     func show(_ text: String, duration: Double = 2.2) {
-+        // 用户要求：播放失败提示只隐藏弹窗，不改变自动切歌等任何播放逻辑。
-+        if text.hasPrefix("播放失败") || text.hasPrefix("Playback failed") { return }
-         dismissTask?.cancel()
-         message = text
-         dismissTask = Task { [weak self] in
-@@ -1908,6 +1910,8 @@
+@@ -1908,6 +1908,8 @@
      /// 额外动作（本地歌单的「添加歌曲」）
      var extraActionIcon: String? = nil
      var onExtraAction: (() -> Void)? = nil
@@ -1561,7 +1552,7 @@ diff --git a/Sonicove/Components.swift b/Sonicove/Components.swift
  
      @State private var searchText = ""
      @State private var showSearch = false
-@@ -2040,6 +2044,7 @@
+@@ -2040,6 +2042,7 @@
                  }
                  .ignoresSafeArea(edges: .top)
                  .sonicoveScrollIndicatorsHidden()
@@ -1569,7 +1560,7 @@ diff --git a/Sonicove/Components.swift b/Sonicove/Components.swift
  
                  // 浮在封面上的返回 / 搜索圆钮
                  HStack {
-@@ -2302,3 +2307,16 @@
+@@ -2302,3 +2305,16 @@
          modifier(SonicovePullToRefresh(threshold: threshold, action: action))
      }
  }
@@ -8641,8 +8632,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.22"
-+        CURRENT_PROJECT_VERSION: "22"
++        MARKETING_VERSION: "0.0.23"
++        CURRENT_PROJECT_VERSION: "23"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
