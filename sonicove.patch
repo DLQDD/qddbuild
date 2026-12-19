@@ -149,6 +149,34 @@ diff --git a/Sonicove/ArtistHomeSheet.swift b/Sonicove/ArtistHomeSheet.swift
                      }
                  }
                  .sheet(isPresented: $showDownload) {
+diff --git a/Sonicove/Assets.xcassets/BrandQishui.imageset/Contents.json b/Sonicove/Assets.xcassets/BrandQishui.imageset/Contents.json
+new file mode 100644
+--- /dev/null
++++ b/Sonicove/Assets.xcassets/BrandQishui.imageset/Contents.json
+@@ -0,0 +1,23 @@
++{
++  "images" : [
++    {
++      "filename" : "icon.png",
++      "idiom" : "universal",
++      "scale" : "1x"
++    },
++    {
++      "filename" : "icon.png",
++      "idiom" : "universal",
++      "scale" : "2x"
++    },
++    {
++      "filename" : "icon.png",
++      "idiom" : "universal",
++      "scale" : "3x"
++    }
++  ],
++  "info" : {
++    "author" : "xcode",
++    "version" : 1
++  }
++}
 diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 --- a/Sonicove/CarPlaySupport.swift
 +++ b/Sonicove/CarPlaySupport.swift
@@ -2550,16 +2578,45 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
                          Toggle(isOn: Binding(
                              get: { selectedTargets.contains(target) },
                              set: { isSelected in
-@@ -466,6 +523,9 @@
-         case .netease: return "music.note"
-         case .qq: return "q.circle"
-         case .kugou: return "dog"
-+        case .kuwo: return "dot.radiowaves.left.and.right"
-+        case .migu: return "music.quarternote.3"
-+        case .qishui: return "drop.fill"
-         }
+@@ -434,7 +491,16 @@
+                                 }
+                             }
+                         )) {
+-                            Label(target.rawValue, systemImage: icon(for: target))
++                            HStack(spacing: 12) {
++                                if let brand = brandImage(for: target) {
++                                    Image(brand)
++                                        .resizable()
++                                        .scaledToFill()
++                                        .frame(width: 28, height: 28)
++                                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
++                                }
++                                Text(target.rawValue)
++                            }
+                         }
+                     }
+                 } header: {
+@@ -461,12 +527,15 @@
+         .modifier(SonicoveSheetModifier(detents: [.fraction(0.5)], dragIndicator: true))
+     }
+ 
++    private func brandImage(for target: LocalMusicSection.SyncTarget) -> String? {
++        target.provider?.brandImageName
++    }
++
+     private func icon(for target: LocalMusicSection.SyncTarget) -> String {
+-        switch target {
+-        case .netease: return "music.note"
+-        case .qq: return "q.circle"
+-        case .kugou: return "dog"
+-        }
++        if let brand = brandImage(for: target) {
++            return brand
++        }
++        return "music.note"
      }
  }
+ 
 diff --git a/Sonicove/LockScreenLyricsManager.swift b/Sonicove/LockScreenLyricsManager.swift
 new file mode 100644
 --- /dev/null
@@ -6042,6 +6099,15 @@ diff --git a/Sonicove/RootView.swift b/Sonicove/RootView.swift
 diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
 --- a/Sonicove/SearchView.swift
 +++ b/Sonicove/SearchView.swift
+@@ -92,7 +92,7 @@
+         case .kugou: return "BrandKugou"
+         case .kuwo: return "BrandKuwo"
+         case .migu: return "BrandMigu"
+-        case .qishui: return nil
++        case .qishui: return "BrandQishui"
+         }
+     }
+ }
 @@ -283,12 +283,55 @@
      @Environment(\.horizontalSizeClass) private var horizontalSizeClass
      @Environment(\.sonicoveUsesSharedRootBackdrop) private var usesSharedRootBackdrop
@@ -6361,7 +6427,7 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
 diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 --- a/Sonicove/SongCell.swift
 +++ b/Sonicove/SongCell.swift
-@@ -16,12 +16,54 @@
+@@ -16,12 +16,52 @@
      var playbackContext: [Song] = []
      var playbackIndex: Int?
      var onTap: (() -> Void)?
@@ -6370,8 +6436,8 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
      @State private var showAddToPlaylist = false
 +    @State private var showDownload = false
      @State private var appeared = false
-+    /// 左滑露出的下载按钮宽度（只占行尾一小块，靠右）
-+    private let downloadRevealWidth: CGFloat = 46
++    /// 左滑时行尾露出的下载钮占位宽度（只占行尾一小块，靠右）
++    private let downloadRevealWidth: CGFloat = 40
 +    @State private var swipeOffset: CGFloat = 0
 +    @State private var swipeStartOffset: CGFloat = 0
 +    @State private var swipeActive = false
@@ -6380,43 +6446,41 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
          player.currentSong?.identityKey == song.identityKey
 +    }
 +
-+    /// 行右边缘：没左滑时显示时长；左滑后行尾换成一个小小的圆形下载钮（靠右对齐）。
++    /// 行尾内容：时长 / 正在播放指示器（左滑后整行左移，露出底下的下载钮）
 +    private var trailingContent: some View {
-+        // 固定占位宽度（和时长/正在播放指示器差不多宽），左滑时只换内容不改变行宽，
-+        // 这样下载钮一定钉在行最右边，不会因为内容变窄而被挤到中间。
-+        ZStack(alignment: .trailing) {
-+            Button {
-+                SonicoveHaptics.tap()
-+                showDownload = true
-+            } label: {
-+                Image(systemName: "arrow.down.circle.fill")
-+                    .font(.system(size: 22, weight: .semibold))
-+                    .foregroundStyle(Color.sonicoveAmber)
-+                    .frame(width: 40, height: 40)
-+                    .contentShape(Circle())
++        Group {
++            if isCurrent && player.isPlaying {
++                NowPlayingIndicator()
++            } else {
++                Text(song.formattedDuration)
++                    .font(SonicoveFont.appFont(12, .regular, .monospaced))
++                    .foregroundStyle(Color.sonicoveComment)
 +            }
-+            .buttonStyle(.plain)
-+            .accessibilityLabel("下载")
-+            .opacity(swipeOffset < -8 ? 1 : 0)
-+            .allowsHitTesting(swipeOffset < -8)
-+
-+            Group {
-+                if isCurrent && player.isPlaying {
-+                    NowPlayingIndicator()
-+                } else {
-+                    Text(song.formattedDuration)
-+                        .font(SonicoveFont.appFont(12, .regular, .monospaced))
-+                        .foregroundStyle(Color.sonicoveComment)
-+                }
-+            }
-+            .opacity(swipeOffset < -8 ? 0 : 1)
 +        }
-+        .frame(width: 44, alignment: .trailing)
 +        .fixedSize(horizontal: true, vertical: false)
++    }
++
++    /// 左滑露出的圆形下载钮：固定在行最右（不随行内内容位移）
++    private var swipeDownloadButton: some View {
++        Button {
++            SonicoveHaptics.tap()
++            showDownload = true
++        } label: {
++            Image(systemName: "arrow.down.circle.fill")
++                .font(.system(size: 24, weight: .semibold))
++                .foregroundStyle(Color.sonicoveAmber)
++                .frame(width: 40, height: 40)
++                .contentShape(Circle())
++        }
++        .buttonStyle(.plain)
++        .accessibilityLabel("下载")
++        .padding(.trailing, 2)
++        .opacity(swipeOffset < -4 ? 1 : 0)
++        .allowsHitTesting(swipeOffset < -4)
      }
  
      private var isNativeClean: Bool {
-@@ -60,23 +102,27 @@
+@@ -60,23 +100,27 @@
              }
              .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
              Spacer(minLength: 0)
@@ -6452,7 +6516,7 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
              Button {
                  player.playNext(song)
              } label: {
-@@ -109,20 +155,44 @@
+@@ -109,20 +153,55 @@
  
      var body: some View {
          let _ = theme.accent
@@ -6466,6 +6530,7 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 -            } else {
 -                rowContent
 +        ZStack(alignment: .trailing) {
++            swipeDownloadButton
 +            Group {
 +                if glassRow || (isNativeClean && !suppressNativeCleanRowGlass) {
 +                    rowContent
@@ -6477,6 +6542,7 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 +                    rowContent
 +                }
 +            }
++            .offset(x: swipeOffset)
 +            .simultaneousGesture(swipeToDownloadGesture)
 +        }
 +        .clipped()
@@ -6495,14 +6561,23 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 +        }
 +    }
 +
-+    /// 左滑切换行尾下载钮：行不位移，只把时长换成靠右的下载钮。
++    /// 左滑：整行跟手指位移，松手后吸附到「露出下载钮」或收起，带弹性动画。
 +    private var swipeToDownloadGesture: some Gesture {
-+        DragGesture(minimumDistance: 16)
++        DragGesture(minimumDistance: 12)
++            .onChanged { value in
++                guard abs(value.translation.width) > abs(value.translation.height) * 1.2 else { return }
++                swipeActive = true
++                let raw = swipeStartOffset + value.translation.width
++                swipeOffset = min(0, max(-downloadRevealWidth, raw))
++            }
 +            .onEnded { value in
-+                guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
-+                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-+                    swipeOffset = swipeOffset == 0 ? -downloadRevealWidth : 0
++                guard swipeActive || abs(value.translation.width) > abs(value.translation.height) * 1.2 else { return }
++                swipeActive = false
++                let shouldOpen = swipeOffset < -downloadRevealWidth * 0.45
++                withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
++                    swipeOffset = shouldOpen ? -downloadRevealWidth : 0
 +                }
++                swipeStartOffset = swipeOffset
 +            }
      }
  }
@@ -7666,8 +7741,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.18"
-+        CURRENT_PROJECT_VERSION: "18"
++        MARKETING_VERSION: "0.0.19"
++        CURRENT_PROJECT_VERSION: "19"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
