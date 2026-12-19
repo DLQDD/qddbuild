@@ -1063,7 +1063,124 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
 diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 --- a/Sonicove/DiscoverView.swift
 +++ b/Sonicove/DiscoverView.swift
-@@ -967,51 +967,11 @@
+@@ -220,14 +220,14 @@
+                 // 推荐页下拉刷新：重新拉取当前平台主页内容
+                 await load(force: true)
+             }
+-            .overlay(alignment: .topLeading) {
++            .overlay(alignment: .topTrailing) {
+                 if showHomePlatformMenu {
+-                    ZStack(alignment: .topLeading) {
++                    ZStack(alignment: .topTrailing) {
+                         // 点空白处收起
+                         Color.black.opacity(0.001)
+                             .ignoresSafeArea()
+                             .onTapGesture { closeHomePlatformMenu() }
+-                        VStack(alignment: .leading, spacing: 8) {
++                        VStack(alignment: .trailing, spacing: 8) {
+                             SonicovePlatformMenu(
+                                 providers: homeProviders,
+                                 current: source,
+@@ -238,7 +238,7 @@
+                                 onDismiss: { closeHomePlatformMenu() }
+                             )
+                         }
+-                        .padding(.leading, 16)
++                        .padding(.trailing, 16)
+                         .padding(.top, 54)
+                     }
+                 }
+@@ -371,28 +371,24 @@
+     /// 顶部问候区：大标题 + 刷新按钮
+     private var header: some View {
+         VStack(alignment: .leading, spacing: 14) {
+-            // 顶部一行：左边平台胶囊，右边用户头像与工具入口
++            // 顶部一行：左边「推荐」标题，右边平台圆钮与工具入口
++            // （图一：平台选择移到右侧，「我的」图标与刷新图标删除；「推荐」上移与平台平齐）
+             HStack(alignment: .center, spacing: 10) {
++                Text(sonicoveLocalized("推荐", "Recommended"))
++                    .font(SonicoveFont.appFont(34, .bold))
++                    .foregroundStyle(Color.sonicoveLabel)
++                Spacer(minLength: 8)
+                 // 平台胶囊是主页唯一切换入口，不受「隐藏顶部平台列表」开关影响
+                 homePlatformChip
+-                Spacer(minLength: 8)
+-                homeProfileButton
+                 if !homeHeaderHideSort {
+                     GlassIconButton(systemName: "arrow.up.arrow.down") {
+                         SonicoveHaptics.tap()
+                         showSectionSort = true
+                     }
+                 }
+-                // 刷新入口始终显示：下拉手势之外，给一个一定可用的按钮
+-                GlassIconButton(systemName: "arrow.clockwise") {
+-                    SonicoveHaptics.tap()
+-                    Task {
+-                        await load(force: true)
+-                        ToastCenter.shared.show(sonicoveLocalized("已刷新", "Refreshed"))
+-                    }
+-                }
+-            }
+-
++            }
++
++            if !homeGreetingText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !homeHideUsername {
+             HStack(alignment: .center) {
+                 VStack(alignment: .leading, spacing: 6) {
+                     VStack(alignment: .leading, spacing: 2) {
+@@ -465,13 +461,13 @@
+                 }
+                 Spacer(minLength: 0)
+             }
++            }
+         }
+         .padding(.top, isNativeClean ? 4 : 8)
+         .frame(minHeight: homeGreetingHeight > 0 ? homeGreetingHeight : nil, alignment: .top)
+     }
+ 
+-    /// 主页平台胶囊：点击在下方展开平台浮层（唯一切换入口）
+-    /// 主页左上角的平台图标：与右上角用户头像同尺寸的圆形玻璃钮。
++    /// 主页顶部右侧平台按钮：点开切换平台浮层（唯一切换入口）
+     private var homePlatformChip: some View {
+         Button {
+             SonicoveHaptics.tap()
+@@ -490,35 +486,6 @@
+         withAnimation(.easeOut(duration: 0.16)) {
+             showHomePlatformMenu = false
+         }
+-    }
+-
+-    /// 主页右上角的“我的”入口，复用我的页面头像并保持液态玻璃边框。
+-    private var homeProfileButton: some View {
+-        Button {
+-            SonicoveHaptics.tap()
+-            showProfile = true
+-        } label: {
+-            ZStack {
+-                SonicoveAvatarView(remoteURL: auth.user?.avatarURL, size: 38, useCustom: true)
+-            }
+-            .frame(width: 38, height: 38)
+-            .clipShape(Circle())
+-            .overlay {
+-                Circle()
+-                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8)
+-            }
+-            .padding(4)
+-            .background {
+-                SonicoveGlass(
+-                    shape: Circle(),
+-                    forceLiquid: true
+-                )
+-            }
+-            .clipShape(Circle())
+-            .contentShape(Circle())
+-        }
+-        .buttonStyle(GlassPressButtonStyle(scale: 0.92))
+-        .accessibilityLabel(sonicoveLocalized("我的", "Profile"))
+     }
+ 
+     /// 平台选择（网易云 / QQ音乐 / 酷狗音乐，样式与搜索页一致）
+@@ -967,51 +934,11 @@
      }
  
      private func recommendSongRow(index: Int, song: Song) -> some View {
@@ -1118,7 +1235,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      // MARK: - 排行榜（竖排行列表）
-@@ -2888,7 +2848,7 @@
+@@ -2888,7 +2815,7 @@
              errorMessage = nil
          }
          do {
@@ -4345,6 +4462,73 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
              if let translationText, !translationText.isEmpty {
                  Text(translationText)
                      .font(SonicoveFont.appFont(size * 0.68, .regular))
+diff --git a/Sonicove/PlaylistSquareView.swift b/Sonicove/PlaylistSquareView.swift
+--- a/Sonicove/PlaylistSquareView.swift
++++ b/Sonicove/PlaylistSquareView.swift
+@@ -187,9 +187,9 @@
+             }
+             .navigationBarHidden(true)
+         }
+-        .overlay(alignment: .topLeading) {
++        .overlay(alignment: .topTrailing) {
+             if showPlaylistPlatformMenu {
+-                ZStack(alignment: .topLeading) {
++                ZStack(alignment: .topTrailing) {
+                     Color.black.opacity(0.001)
+                         .ignoresSafeArea()
+                         .onTapGesture {
+@@ -212,8 +212,8 @@
+                             }
+                         }
+                     )
+-                    .padding(.leading, 16)
+-                    .padding(.top, 58)
++                    .padding(.trailing, 16)
++                    .padding(.top, 54)
+                 }
+             }
+         }
+@@ -236,8 +236,12 @@
+     }
+ 
+     private var headerTitle: some View {
+-        VStack(alignment: .leading, spacing: 14) {
+-            // 图二：左上角平台圆钮（点开切换平台）
++        HStack(alignment: .center, spacing: 10) {
++            Text(sonicoveLocalized("精选", "Curated"))
++                .font(SonicoveFont.appFont(34, .bold))
++                .foregroundStyle(Color.sonicoveLabel)
++            Spacer(minLength: 8)
++            // 图二：平台圆钮移到原先刷新按钮的位置（刷新按钮删除，「精选」上移）
+             Button {
+                 guard providers.count > 1 else { return }
+                 SonicoveHaptics.tap()
+@@ -247,25 +251,6 @@
+             }
+             .buttonStyle(GlassPressButtonStyle(scale: 0.92))
+             .accessibilityLabel("切换平台")
+-
+-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+-                Text(sonicoveLocalized("精选", "Curated"))
+-                    .font(SonicoveFont.appFont(34, .bold))
+-                    .foregroundStyle(Color.sonicoveLabel)
+-                Spacer(minLength: 8)
+-                Button {
+-                    Task { await refreshAll() }
+-                } label: {
+-                    Image(systemName: "arrow.clockwise")
+-                        .font(.system(size: 15, weight: .semibold))
+-                        .foregroundStyle(Color.sonicoveLabel)
+-                        .frame(width: 36, height: 36)
+-                        .background { SonicoveGlass(shape: Circle(), forceLiquid: true) }
+-                }
+-                .buttonStyle(GlassPressButtonStyle(scale: 0.94))
+-                .accessibilityLabel("刷新")
+-                .offset(y: -2)
+-            }
+         }
+         .frame(maxWidth: .infinity, alignment: .leading)
+     }
 diff --git a/Sonicove/PlaylistView.swift b/Sonicove/PlaylistView.swift
 --- a/Sonicove/PlaylistView.swift
 +++ b/Sonicove/PlaylistView.swift
@@ -5484,7 +5668,29 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
      /// 已加载热门搜索的 provider（避免切 tab 反复加载）
      @State private var hotLoadedProvider: SearchCatalogProvider?
      @State private var resultType: SearchResultType = .all
-@@ -849,7 +892,7 @@
+@@ -667,21 +710,6 @@
+ 
+     private var hotSection: some View {
+         VStack(alignment: .leading, spacing: 18) {
+-            VStack(spacing: 12) {
+-                Image(systemName: "magnifyingglass")
+-                    .font(.system(size: 48, weight: .light))
+-                    .foregroundStyle(Color.sonicoveComment.opacity(0.72))
+-                    .padding(.top, 44)
+-                Text("搜索歌曲、歌手、专辑或歌单")
+-                    .font(SonicoveFont.appFont(18, .semibold))
+-                    .foregroundStyle(Color.sonicoveLabel)
+-                Text("使用搜索框开始，聚合搜索也可以切换到单个平台。")
+-                    .font(SonicoveFont.appFont(13))
+-                    .foregroundStyle(Color.sonicoveComment)
+-                    .multilineTextAlignment(.center)
+-            }
+-            .frame(maxWidth: .infinity)
+-
+             VStack(alignment: .leading, spacing: 12) {
+                 HStack {
+                     Label("热门搜索", systemImage: "flame.fill")
+@@ -849,7 +877,7 @@
                                  Spacer(minLength: 8)
                              }
                              ForEach(Array(songResults.prefix(6).enumerated()), id: \.element.identityKey) { index, song in
@@ -5493,7 +5699,7 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
                                      SonicoveHaptics.tap()
                                      player.play(songs: songResults, startAt: index)
                                  }
-@@ -1060,7 +1103,7 @@
+@@ -1060,7 +1088,7 @@
                          .frame(maxWidth: .infinity, alignment: .leading)
                          .padding(.vertical, 8)
                          ForEach(Array(songResults.enumerated()), id: \.element.identityKey) { index, song in
@@ -5502,7 +5708,7 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
                                  SonicoveHaptics.tap()
                                  player.play(songs: songResults, startAt: index)
                              }
-@@ -1544,16 +1587,19 @@
+@@ -1544,16 +1572,19 @@
      ) async -> [Song] {
          switch provider {
          case .aggregate:
@@ -5531,7 +5737,7 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
              }
              return deduplicatedSongs(completedResults.flatMap { $0 })
          case .kuwo:
-@@ -1574,14 +1620,18 @@
+@@ -1574,14 +1605,18 @@
      private func catalogArtists(keyword: String, provider: SearchCatalogProvider, limit: Int) async -> [Artist] {
          switch provider {
          case .aggregate:
@@ -5558,7 +5764,7 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
              }
              var seen = Set<String>()
              return groups.flatMap { $0 }.filter {
-@@ -1605,14 +1655,18 @@
+@@ -1605,14 +1640,18 @@
      private func catalogAlbums(keyword: String, provider: SearchCatalogProvider, limit: Int) async -> [Album] {
          switch provider {
          case .aggregate:
@@ -5585,7 +5791,7 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
              }
              var seen = Set<String>()
              return groups.flatMap { $0 }.filter {
-@@ -1640,17 +1694,20 @@
+@@ -1640,17 +1679,20 @@
      private func catalogPlaylistsThrowing(keyword: String, provider: SearchCatalogProvider, limit: Int) async throws -> [Playlist] {
          switch provider {
          case .aggregate:
@@ -5617,7 +5823,7 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
              var seen = Set<String>()
              return all.filter {
                  let key = "\($0.name.localizedLowercase)|\($0.creatorName.localizedLowercase)"
-@@ -1723,6 +1780,8 @@
+@@ -1723,6 +1765,8 @@
  
  private struct SonicoveSearchSongRow: View {
      let song: Song
@@ -5626,7 +5832,7 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
      let onTap: () -> Void
      @AppStorage("sonicove.showSongVIPBadge") private var showSongVIPBadge = true
  
-@@ -1738,47 +1797,17 @@
+@@ -1738,47 +1782,17 @@
      }
  
      var body: some View {
@@ -7003,8 +7209,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.15"
-+        CURRENT_PROJECT_VERSION: "15"
++        MARKETING_VERSION: "0.0.16"
++        CURRENT_PROJECT_VERSION: "16"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
