@@ -4324,15 +4324,15 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          .blur(radius: visualFocus ? 0 : 0.7)
          .onTapGesture {
              scheduleVinylLyricSelection(index)
-@@ -5587,6 +5595,8 @@
-     var gradientStart: Color? = nil
-     var gradientEnd: Color? = nil
-     var baseFontSize: CGFloat = 17
+@@ -5608,6 +5616,8 @@
+     var tiltY: CGFloat = 0
+     /// 歌词进度偏移（秒）：正数提前、负数延后
+     var lyricOffset: CGFloat = 0
 +    /// 单行不换行（iPad 歌词用）
 +    var singleLine: Bool = false
-     var lineSpacing: CGFloat = 24
-     var glowRadius: CGFloat = 9
-     /// 显示歌词翻译（当前行下方小字）
+     let onTapLine: (LyricLine) -> Void
+ 
+     /// 长按歌词进入多选复制模式（可多选 / 全选复制）
 @@ -5844,8 +5854,9 @@
                  .blur(radius: blurRadius)
                  .scaleEffect(isFocused ? 1.05 : 1, anchor: .leading)
