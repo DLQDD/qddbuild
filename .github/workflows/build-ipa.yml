@@ -38,6 +38,12 @@ jobs:
               echo "brand icon replaced: $b"
             fi
           done
+          # 启动页背景图：从奶黄换成和 App 背景一致的中性灰白/近黑（防止任何对 LaunchBackground 的残留引用）
+          if [ -f "../launchbg-light.png" ] && [ -f "../launchbg-dark.png" ]; then
+            cp ../launchbg-light.png Sonicove/Assets.xcassets/LaunchBackground.imageset/launch-light.png
+            cp ../launchbg-dark.png Sonicove/Assets.xcassets/LaunchBackground.imageset/launch-dark.png
+            echo "launch background replaced"
+          fi
           echo "=== project.yml ==="
           head -40 project.yml
 
