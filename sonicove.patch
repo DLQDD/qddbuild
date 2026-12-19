@@ -76,6 +76,450 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
          default:
              throw AdditionalCatalogSearchError.invalidResponse
          }
+@@ -677,6 +708,23 @@
+         return []
+     }
+ 
++    /// 酷我 / 咪咕目录请求若已登录（网页登录或粘贴 Cookie），自动带上 Cookie 头。
++    private static func applyPlatformCookie(to request: inout URLRequest, url: URL) {
++        let host = (url.host ?? "").lowercased()
++        let kind: AdditionalPlatformKind?
++        if host.contains("kuwo") {
++            kind = .kuwo
++        } else if host.contains("migu") {
++            kind = .migu
++        } else {
++            kind = nil
++        }
++        guard let kind else { return }
++        let header = AdditionalPlatformAuth.shared.cookieHeader(kind)
++        guard !header.isEmpty else { return }
++        request.setValue(header, forHTTPHeaderField: "Cookie")
++    }
++
+     private static func fetchObject(
+         _ url: URL,
+         method: String = "GET",
+@@ -687,6 +735,7 @@
+         request.httpMethod = method
+         request.httpBody = body
+         headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
++        applyPlatformCookie(to: &request, url: url)
+         let (data, response) = try await session.data(for: request)
+         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+             throw AdditionalCatalogSearchError.invalidResponse
+@@ -706,6 +755,7 @@
+     private static func fetchData(_ url: URL, headers: [String: String]) async throws -> Data {
+         var request = URLRequest(url: url)
+         headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
++        applyPlatformCookie(to: &request, url: url)
+         let (data, response) = try await session.data(for: request)
+         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+             throw AdditionalCatalogSearchError.invalidResponse
+diff --git a/Sonicove/AdditionalPlatformAuth.swift b/Sonicove/AdditionalPlatformAuth.swift
+new file mode 100644
+--- /dev/null
++++ b/Sonicove/AdditionalPlatformAuth.swift
+@@ -0,0 +1,399 @@
++import Foundation
++import SwiftUI
++import UIKit
++import WebKit
++
++// MARK: - 酷我 / 咪咕 账号（网页登录 + 粘贴 Cookie）
++
++/// 酷我 / 咪咕目前没有官方开放协议；这里用「应用内网页登录 → 读取登录态 Cookie」
++/// 的方式保存账号，并把 Cookie 附到这两个平台的目录请求上。
++enum AdditionalPlatformKind: String, CaseIterable, Identifiable {
++    case kuwo
++    case migu
++
++    var id: String { rawValue }
++
++    var title: String {
++        switch self {
++        case .kuwo: return "酷我音乐"
++        case .migu: return "咪咕音乐"
++        }
++    }
++
++    var brandImageName: String {
++        switch self {
++        case .kuwo: return "BrandKuwo"
++        case .migu: return "BrandMigu"
++        }
++    }
++
++    /// 登录网页（WKWebView 打开）
++    var loginURL: URL {
++        switch self {
++        case .kuwo: return URL(string: "https://www.kuwo.cn/")!
++        case .migu: return URL(string: "https://m.music.migu.cn/")!
++        }
++    }
++
++    /// 读取登录态 Cookie 时收下哪些域名
++    var cookieDomainSuffixes: [String] {
++        switch self {
++        case .kuwo: return ["kuwo.cn"]
++        case .migu: return ["migu.cn", "migu.com"]
++        }
++    }
++
++    /// 判断是否已经登录需要的 Cookie 名（任一命中即可）
++    var loginCookieNames: [String] {
++        switch self {
++        case .kuwo: return ["kw_token", "Hm_lvt_cdb524f42f0ce19b169a8071123a4797", "userid", "uid"]
++        case .migu: return ["mg_uuid", "session_id", "userid", "uid", "migu_session"]
++        }
++    }
++}
++
++final class AdditionalPlatformAuth: ObservableObject {
++    static let shared = AdditionalPlatformAuth()
++
++    @Published private(set) var cookies: [AdditionalPlatformKind: [String: String]] = [:]
++
++    private let defaults = UserDefaults.standard
++    private let storageKey = "sonicove.additionalPlatform.cookies.v1"
++
++    private init() {
++        if let saved = defaults.dictionary(forKey: storageKey) as? [String: [String: String]] {
++            for (raw, dict) in saved {
++                if let kind = AdditionalPlatformKind(rawValue: raw) {
++                    cookies[kind] = dict
++                }
++            }
++        }
++    }
++
++    func isLoggedIn(_ kind: AdditionalPlatformKind) -> Bool {
++        guard let dict = cookies[kind], !dict.isEmpty else { return false }
++        return kind.loginCookieNames.contains { name in
++            let value = dict[name] ?? ""
++            return !value.isEmpty
++        }
++    }
++
++    /// 用于请求头的整段 Cookie（未登录返回空串）
++    func cookieHeader(_ kind: AdditionalPlatformKind) -> String {
++        guard let dict = cookies[kind], !dict.isEmpty else { return "" }
++        return dict
++            .filter { !$0.value.isEmpty }
++            .sorted { $0.key < $1.key }
++            .map { "\($0.key)=\($0.value)" }
++            .joined(separator: "; ")
++    }
++
++    func save(_ dict: [String: String], for kind: AdditionalPlatformKind) {
++        guard !dict.isEmpty else { return }
++        onMain {
++            var next = self.cookies
++            next[kind] = dict
++            self.cookies = next
++            self.persist(next)
++        }
++    }
++
++    func logout(_ kind: AdditionalPlatformKind) {
++        onMain {
++            var next = self.cookies
++            next.removeValue(forKey: kind)
++            self.cookies = next
++            self.persist(next)
++        }
++        WebLoginDataCleaner.clear(domains: kind.cookieDomainSuffixes)
++    }
++
++    private func persist(_ next: [AdditionalPlatformKind: [String: String]]) {
++        var raw: [String: [String: String]] = [:]
++        for (k, v) in next { raw[k.rawValue] = v }
++        defaults.set(raw, forKey: storageKey)
++    }
++
++    private func onMain(_ work: @escaping () -> Void) {
++        if Thread.isMainThread {
++            work()
++        } else {
++            DispatchQueue.main.sync(execute: work)
++        }
++    }
++
++    static func parseCookieHeader(_ header: String) -> [String: String] {
++        var dict: [String: String] = [:]
++        for part in header.split(whereSeparator: { $0 == ";" || $0 == "\n" }) {
++            let piece = part.trimmingCharacters(in: .whitespacesAndNewlines)
++            guard let eq = piece.firstIndex(of: "=") else { continue }
++            let name = String(piece[piece.startIndex..<eq]).trimmingCharacters(in: .whitespaces)
++            let value = String(piece[piece.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
++            guard !name.isEmpty else { continue }
++            dict[name] = value
++        }
++        return dict
++    }
++}
++
++// MARK: - 登录弹窗
++
++/// 酷我 / 咪咕登录页：网页登录（默认）/ 手动粘贴 Cookie
++struct AdditionalPlatformLoginSheet: View {
++    let kind: AdditionalPlatformKind
++    @EnvironmentObject private var theme: ThemeStore
++    @Environment(\.dismiss) private var dismiss
++    @ObservedObject private var auth = AdditionalPlatformAuth.shared
++
++    @State private var mode: Mode = .web
++    @State private var cookieText = ""
++    @State private var message = ""
++
++    enum Mode: String, CaseIterable, Identifiable {
++        case web = "网页登录"
++        case paste = "粘贴Cookie"
++        var id: String { rawValue }
++    }
++
++    var body: some View {
++        let _ = theme.accent
++        ZStack {
++            GlassBackdrop(customColor: theme.backgroundSyncAll ? theme.customBackground : nil)
++            VStack(spacing: 14) {
++                Capsule()
++                    .fill(Color.sonicoveComment.opacity(0.3))
++                    .frame(width: 38, height: 4)
++                    .padding(.top, 12)
++
++                HStack {
++                    Text("登录 \(kind.title)")
++                        .font(SonicoveFont.appFont(20, .bold))
++                        .foregroundStyle(Color.sonicoveLabel)
++                    Spacer()
++                    Button {
++                        SonicoveHaptics.tap()
++                        dismiss()
++                    } label: {
++                        Image(systemName: "xmark.circle.fill")
++                            .font(.system(size: 22))
++                            .foregroundStyle(Color.sonicoveComment)
++                    }
++                    .buttonStyle(GlassPressButtonStyle(scale: 0.9))
++                }
++                .padding(.horizontal, 24)
++
++                Picker("登录方式", selection: $mode) {
++                    ForEach(Mode.allCases) { m in
++                        Text(m.rawValue).tag(m)
++                    }
++                }
++                .pickerStyle(.segmented)
++                .padding(.horizontal, 24)
++
++                if auth.isLoggedIn(kind) {
++                    HStack(spacing: 6) {
++                        Image(systemName: "checkmark.circle.fill")
++                            .foregroundStyle(Color.sonicoveSage)
++                        Text("\(kind.title)已登录")
++                            .font(SonicoveFont.appFont(13, .semibold))
++                            .foregroundStyle(Color.sonicoveLabel)
++                        Spacer()
++                        Button("退出登录") {
++                            auth.logout(kind)
++                            ToastCenter.shared.show("已退出\(kind.title)")
++                        }
++                        .font(SonicoveFont.appFont(12, .medium))
++                        .foregroundStyle(.red.opacity(0.85))
++                    }
++                    .padding(.horizontal, 24)
++                }
++
++                Group {
++                    switch mode {
++                    case .web:
++                        AdditionalPlatformWebLoginPanel(kind: kind, onSuccess: { dismiss() })
++                    case .paste:
++                        cookiePastePanel
++                    }
++                }
++                .frame(maxWidth: .infinity, maxHeight: .infinity)
++            }
++        }
++        .modifier(SonicoveSheetModifier(detents: [.large], dragIndicator: false))
++    }
++
++    private var cookiePastePanel: some View {
++        VStack(alignment: .leading, spacing: 12) {
++            Text("电脑浏览器打开 \(kind.loginURL.host ?? kind.title) 登录后，按 F12 → Network → 刷新页面，点任意请求，复制 Request Headers 里的整段 Cookie 粘贴到下方")
++                .font(SonicoveFont.appFont(12))
++                .foregroundStyle(Color.sonicoveComment)
++                .padding(.horizontal, 20)
++
++            TextEditor(text: $cookieText)
++                .font(.system(size: 12, design: .monospaced))
++                .frame(minHeight: 140)
++                .padding(8)
++                .background(Color.sonicoveLabel.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
++                .padding(.horizontal, 20)
++
++            if !message.isEmpty {
++                Text(message)
++                    .font(SonicoveFont.appFont(12))
++                    .foregroundStyle(message.hasPrefix("✓") ? Color.sonicoveSage : Color.red.opacity(0.85))
++                    .padding(.horizontal, 20)
++            }
++
++            Button {
++                let dict = AdditionalPlatformAuth.parseCookieHeader(cookieText)
++                guard !dict.isEmpty else {
++                    message = "Cookie 格式无效，请确认已完整复制"
++                    return
++                }
++                auth.save(dict, for: kind)
++                message = "✓ 已保存 \(kind.title) 登录状态"
++                SonicoveHaptics.success()
++                ToastCenter.shared.show("\(kind.title)登录成功")
++                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { dismiss() }
++            } label: {
++                Label("导入 Cookie", systemImage: "arrow.down.doc")
++                    .font(SonicoveFont.appFont(14, .semibold))
++                    .foregroundStyle(.white)
++                    .frame(maxWidth: .infinity)
++                    .padding(.vertical, 12)
++                    .background(Color.sonicoveAmber, in: Capsule())
++            }
++            .buttonStyle(GlassPressButtonStyle(scale: 0.96))
++            .padding(.horizontal, 20)
++            .padding(.bottom, 12)
++        }
++    }
++}
++
++// MARK: - 网页登录面板
++
++struct AdditionalPlatformWebLoginPanel: View {
++    let kind: AdditionalPlatformKind
++    @EnvironmentObject private var theme: ThemeStore
++    @State private var pageLoaded = false
++    @State private var syncing = false
++    @State private var message = ""
++    let onSuccess: () -> Void
++
++    var body: some View {
++        let _ = theme.accent
++        VStack(spacing: 10) {
++            Text("在下方网页点「登录」并完成登录，然后手动点击下方「同步登录状态」")
++                .font(SonicoveFont.appFont(12))
++                .foregroundStyle(Color.sonicoveComment)
++                .multilineTextAlignment(.center)
++                .padding(.horizontal, 20)
++
++            ZStack {
++                AdditionalPlatformWebView(url: kind.loginURL, onLoaded: { pageLoaded = true })
++                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
++                    .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
++                    .padding(.horizontal, 20)
++
++                if !pageLoaded {
++                    ProgressView("正在加载 \(kind.title)…")
++                        .tint(Color.sonicoveAmber)
++                }
++            }
++            .frame(maxHeight: .infinity)
++
++            if !message.isEmpty {
++                Text(message)
++                    .font(SonicoveFont.appFont(12))
++                    .foregroundStyle(message.hasPrefix("✓") ? Color.sonicoveSage : Color.red.opacity(0.85))
++                    .multilineTextAlignment(.center)
++                    .padding(.horizontal, 20)
++            }
++
++            Button {
++                syncNow()
++            } label: {
++                HStack(spacing: 6) {
++                    if syncing {
++                        ProgressView().tint(.white)
++                    } else {
++                        Image(systemName: "arrow.triangle.2.circlepath")
++                    }
++                    Text(syncing ? "正在读取登录状态…" : "同步登录状态")
++                }
++                .font(SonicoveFont.appFont(14, .semibold))
++                .foregroundStyle(Color.white)
++                .frame(maxWidth: .infinity)
++                .padding(.vertical, 12)
++                .background(Color.sonicoveAmber, in: Capsule())
++            }
++            .buttonStyle(GlassPressButtonStyle(scale: 0.96))
++            .disabled(syncing)
++            .padding(.horizontal, 20)
++            .padding(.bottom, 12)
++        }
++    }
++
++    private func syncNow() {
++        syncing = true
++        message = ""
++        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
++            var dict: [String: String] = [:]
++            let suffixes = kind.cookieDomainSuffixes
++            for cookie in cookies {
++                let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
++                guard suffixes.contains(where: { domain.hasSuffix($0) }) else { continue }
++                dict[cookie.name] = cookie.value
++            }
++            DispatchQueue.main.async {
++                syncing = false
++                if dict.isEmpty {
++                    message = "未读取到登录 Cookie，请先完成登录"
++                    return
++                }
++                AdditionalPlatformAuth.shared.save(dict, for: kind)
++                message = "✓ \(kind.title)登录成功"
++                SonicoveHaptics.success()
++                ToastCenter.shared.show("\(kind.title)登录成功")
++                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { onSuccess() }
++            }
++        }
++    }
++}
++
++private struct AdditionalPlatformWebView: UIViewRepresentable {
++    let url: URL
++    let onLoaded: () -> Void
++
++    func makeCoordinator() -> Coordinator { Coordinator(onLoaded: onLoaded) }
++
++    func makeUIView(context: Context) -> WKWebView {
++        let config = WKWebViewConfiguration()
++        config.allowsInlineMediaPlayback = true
++        let webView = WKWebView(frame: .zero, configuration: config)
++        webView.navigationDelegate = context.coordinator
++        webView.isOpaque = false
++        webView.backgroundColor = .clear
++        webView.scrollView.backgroundColor = .clear
++        webView.load(URLRequest(url: url))
++        return webView
++    }
++
++    func updateUIView(_ uiView: WKWebView, context: Context) {}
++
++    final class Coordinator: NSObject, WKNavigationDelegate {
++        let onLoaded: () -> Void
++        init(onLoaded: @escaping () -> Void) { self.onLoaded = onLoaded }
++
++        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
++            DispatchQueue.main.async { self.onLoaded() }
++        }
++
++        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
++            DispatchQueue.main.async { self.onLoaded() }
++        }
++
++        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
++            DispatchQueue.main.async { self.onLoaded() }
++        }
++    }
++}
 diff --git a/Sonicove/ArtistHomeSheet.swift b/Sonicove/ArtistHomeSheet.swift
 --- a/Sonicove/ArtistHomeSheet.swift
 +++ b/Sonicove/ArtistHomeSheet.swift
@@ -2400,7 +2844,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
      }
  
      @ObservedObject private var store = LocalLibraryStore.shared
-@@ -292,75 +319,105 @@
+@@ -292,75 +319,110 @@
          syncMessage = ""
          var songs: [Song] = []
          var details: [String] = []
@@ -2553,8 +2997,13 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
 +                    details.append(NSLocalizedString("汽水音乐未登录", comment: ""))
 +                }
 +            case .kuwo, .migu:
-+                // 酷我 / 咪咕没有账号体系，无法拉取“我喜欢的”
-+                details.append(String(format: NSLocalizedString("%@ 无账号，跳过", comment: ""), target.rawValue))
++                // 酷我 / 咪咕的登录态只用于附加目录请求的 Cookie，没有可拉取「喜欢」的歌单接口。
++                let kind: AdditionalPlatformKind = target == .kuwo ? .kuwo : .migu
++                if AdditionalPlatformAuth.shared.isLoggedIn(kind) {
++                    details.append(String(format: NSLocalizedString("%@ 已登录，暂不支持同步歌单", comment: ""), target.rawValue))
++                } else {
++                    details.append(String(format: NSLocalizedString("%@ 未登录", comment: ""), target.rawValue))
++                }
 +            }
          }
          var unique: [Song] = []
@@ -2569,7 +3018,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
          let added = store.syncSongs(unique, intoPlaylistNamed: playlistName)
          syncing = false
          syncMessage = details.joined(separator: NSLocalizedString("，", comment: "")) + String(format: NSLocalizedString("；合计 %d 首", comment: ""), unique.count)
-@@ -423,7 +480,7 @@
+@@ -423,7 +485,7 @@
          SonicoveNavigationStack {
              List {
                  Section {
@@ -2578,7 +3027,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
                          Toggle(isOn: Binding(
                              get: { selectedTargets.contains(target) },
                              set: { isSelected in
-@@ -434,7 +491,16 @@
+@@ -434,7 +496,16 @@
                                  }
                              }
                          )) {
@@ -2596,7 +3045,7 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
                          }
                      }
                  } header: {
-@@ -461,12 +527,15 @@
+@@ -461,12 +532,15 @@
          .modifier(SonicoveSheetModifier(detents: [.fraction(0.5)], dragIndicator: true))
      }
  
@@ -5012,7 +5461,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
      @State private var didRefreshProfileAccount = false
      @State private var showAvatarPicker = false
      /// 名片上传 / 预览 / 删除
-@@ -38,8 +32,6 @@
+@@ -38,15 +32,19 @@
      @State private var profilePlatformFocused = false
      /// 下载管理面板
      @State private var showDownloadManager = false
@@ -5021,7 +5470,29 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
      // 账号音源与同步：各平台登录弹窗与退出确认
      @State private var showNeteaseLogin = false
      @State private var showQQLogin = false
-@@ -90,7 +82,7 @@
+     @State private var showKugouLogin = false
++    @State private var showQishuiLogin = false
++    @State private var showKuwoLogin = false
++    @State private var showMiguLogin = false
+     @State private var confirmNeteaseLogout = false
+     @State private var confirmQQLogout = false
+     @State private var confirmKugouLogout = false
++    @State private var confirmQishuiLogout = false
++    @State private var confirmKuwoLogout = false
++    @State private var confirmMiguLogout = false
+     /// 长按柱状图弹出的动作面板（更换 / 删除）
+     @State private var showCardActions = false
+     @ObservedObject private var cardStore = ProfileCardStore.shared
+@@ -54,6 +52,8 @@
+     @ObservedObject private var avatarStore = SonicoveAvatarStore.shared
+     @ObservedObject private var qqAuth = QQMusicAuth.shared
+     @ObservedObject private var kugouAuth = KugouMusicAuth.shared
++    @ObservedObject private var qishuiAuth = QishuiAccountStore.shared
++    @ObservedObject private var additionalAuth = AdditionalPlatformAuth.shared
+     @ObservedObject private var platformPrefs = PlatformPreferenceStore.shared
+     @AppStorage("sonicove.language") private var languageRaw = AppLanguage.chinese.rawValue
+     @AppStorage("sonicove.globalFloatingEffect") private var globalFloatingEffectRaw = SonicoveGlobalFloatingEffect.off.rawValue
+@@ -90,7 +90,7 @@
  
      private var appVersionText: String {
          let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2"
@@ -5030,7 +5501,33 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
      }
  
      /// 登录状态的合并提示（展示各平台真实昵称）
-@@ -218,7 +210,6 @@
+@@ -109,6 +109,15 @@
+         if platformPrefs.isEnabled(SearchProvider.kugou), kugouAuth.isLoggedIn {
+                 parts.append(kugouAuth.nickname.isEmpty ? (isEnglish ? "Kugou Music Logged In" : "酷狗已登录") : kugouAuth.nickname)
+         }
++        if platformPrefs.isEnabled(SearchProvider.qishui), qishuiAuth.isLoggedIn {
++                parts.append(qishuiAuth.nickname.isEmpty ? (isEnglish ? "Qishui Music Logged In" : "汽水已登录") : qishuiAuth.nickname)
++        }
++        if platformPrefs.isEnabled(SearchProvider.kuwo), additionalAuth.isLoggedIn(.kuwo) {
++                parts.append(isEnglish ? "Kuwo Music Logged In" : "酷我已登录")
++        }
++        if platformPrefs.isEnabled(SearchProvider.migu), additionalAuth.isLoggedIn(.migu) {
++                parts.append(isEnglish ? "Migu Music Logged In" : "咪咕已登录")
++        }
+         if parts.isEmpty {
+             return isEnglish ? "Sign in to sync \(displayPlatformSummary) playlists" : "登录后可同步 \(platformPrefs.summaryText) 歌单"
+         }
+@@ -119,6 +128,9 @@
+         (platformPrefs.isEnabled(SearchProvider.netease) && auth.isLoggedIn)
+             || (platformPrefs.isEnabled(SearchProvider.qq) && qqAuth.isLoggedIn)
+             || (platformPrefs.isEnabled(SearchProvider.kugou) && kugouAuth.isLoggedIn)
++            || (platformPrefs.isEnabled(SearchProvider.qishui) && qishuiAuth.isLoggedIn)
++            || (platformPrefs.isEnabled(SearchProvider.kuwo) && additionalAuth.isLoggedIn(.kuwo))
++            || (platformPrefs.isEnabled(SearchProvider.migu) && additionalAuth.isLoggedIn(.migu))
+     }
+ 
+     /// Delay presentation by one main-queue turn so the active profile tab
+@@ -218,7 +230,6 @@
                      accountEntryCard
                      recentAndDownloadsCard
                      appearanceCard
@@ -5038,7 +5535,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
                      profileVersionFooter
                  }
                  .padding(.horizontal, isNativeClean ? 24 : 16)
-@@ -227,6 +218,10 @@
+@@ -227,6 +238,10 @@
                  .sonicoveAdaptiveContentWidth()
              }
              .sonicoveScrollIndicatorsHidden()
@@ -5049,11 +5546,10 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
          }
          .task {
              guard !didRefreshProfileAccount else { return }
-@@ -256,14 +251,6 @@
-             WallpaperPhotoPicker(allowsMultiple: false) { data in
+@@ -257,14 +272,6 @@
                  avatarStore.save(data: data)
              }
--        }
+         }
 -        .sheet(isPresented: $showCommunityGroup) {
 -            CommunityGroupSheet()
 -                .environmentObject(theme)
@@ -5061,10 +5557,57 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
 -        .sheet(isPresented: $showSponsorship) {
 -            SponsorshipSheet()
 -                .environmentObject(theme)
-         }
+-        }
          .sheet(isPresented: $showDownloadManager) {
              DownloadManagerSheet()
-@@ -360,26 +347,6 @@
+                 .environmentObject(theme)
+@@ -280,6 +287,17 @@
+         }
+         .sheet(isPresented: $showKugouLogin) {
+             KugouLoginSheet()
++                .environmentObject(theme)
++        }
++        .sheet(isPresented: $showQishuiLogin) {
++            QishuiLoginSheet()
++        }
++        .sheet(isPresented: $showKuwoLogin) {
++            AdditionalPlatformLoginSheet(kind: .kuwo)
++                .environmentObject(theme)
++        }
++        .sheet(isPresented: $showMiguLogin) {
++            AdditionalPlatformLoginSheet(kind: .migu)
+                 .environmentObject(theme)
+         }
+         .confirmationDialog("退出网易云登录？", isPresented: $confirmNeteaseLogout, titleVisibility: .visible) {
+@@ -303,6 +321,27 @@
+                 kugouAuth.logout()
+                 WebLoginDataCleaner.clearKugou()
+                 ToastCenter.shared.show("已退出酷狗音乐")
++            }
++            Button("取消", role: .cancel) {}
++        }
++        .confirmationDialog("退出汽水音乐？", isPresented: $confirmQishuiLogout, titleVisibility: .visible) {
++            Button("退出登录", role: .destructive) {
++                qishuiAuth.logout()
++                ToastCenter.shared.show("已退出汽水音乐")
++            }
++            Button("取消", role: .cancel) {}
++        }
++        .confirmationDialog("退出酷我音乐？", isPresented: $confirmKuwoLogout, titleVisibility: .visible) {
++            Button("退出登录", role: .destructive) {
++                additionalAuth.logout(.kuwo)
++                ToastCenter.shared.show("已退出酷我音乐")
++            }
++            Button("取消", role: .cancel) {}
++        }
++        .confirmationDialog("退出咪咕音乐？", isPresented: $confirmMiguLogout, titleVisibility: .visible) {
++            Button("退出登录", role: .destructive) {
++                additionalAuth.logout(.migu)
++                ToastCenter.shared.show("已退出咪咕音乐")
+             }
+             Button("取消", role: .cancel) {}
+         }
+@@ -360,26 +399,6 @@
              settingsScreen(SettingsView(onClose: { showSettings = false }))
                  .modifier(SonicoveSheetModifier(detents: [.fraction(0.62), .large], dragIndicator: true))
                  .modifier(SettingsLiquidSheetPresentation())
@@ -5091,7 +5634,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
          }
      }
  
-@@ -412,7 +379,7 @@
+@@ -412,7 +431,7 @@
                          .foregroundStyle(cardStore.current == nil ? Color.sonicoveLabel : Color.white)
                          .textFieldStyle(.plain)
                          .lineLimit(1)
@@ -5100,21 +5643,21 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
                          .font(SonicoveFont.appFont(12, .medium))
                          .foregroundStyle(cardStore.current == nil ? Color.sonicoveSecondary : Color.white.opacity(0.78))
                          .lineLimit(1)
-@@ -479,6 +446,13 @@
+@@ -479,6 +498,13 @@
  
      // MARK: - 账号音源与同步（固定显示）
  
-+    /// 账号行（网易云 / QQ / 酷狗）按「平台显示」里用户拖动后的顺序排列。
++    /// 账号行（全部平台）按「平台显示」里用户拖动后的顺序排列。
 +    private var orderedAccountProviders: [SearchProvider] {
-+        let accountProviders: Set<SearchProvider> = [.netease, .qq, .kugou]
++        let accountProviders: Set<SearchProvider> = [.netease, .qq, .kugou, .kuwo, .migu, .qishui]
 +        let ordered = platformPrefs.orderedSearchProviders.filter { accountProviders.contains($0) }
-+        return ordered.isEmpty ? [.netease, .qq, .kugou] : ordered
++        return ordered.isEmpty ? [.netease, .qq, .kugou, .kuwo, .migu, .qishui] : ordered
 +    }
 +
      /// 账号音源与同步面板：各平台固定列出，点平台行登录 / 退出；
      /// 「平台显示」收在这一组的最后一行，点按后展开勾选。
      private var accountEntryCard: some View {
-@@ -495,12 +469,15 @@
+@@ -495,12 +521,17 @@
              .padding(.top, 14)
              .padding(.bottom, 8)
  
@@ -5129,14 +5672,16 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
 +                case .netease: neteaseAccountRow
 +                case .qq: qqAccountRow
 +                case .kugou: kugouAccountRow
-+                default: EmptyView()
++                case .qishui: qishuiAccountRow
++                case .kuwo: kuwoAccountRow
++                case .migu: miguAccountRow
 +                }
 +                accountRowDivider
 +            }
              platformDisplayRow
  
              Text(sonicoveLocalized(
-@@ -530,18 +507,6 @@
+@@ -530,18 +561,6 @@
      /// 最近播放 + 下载管理：同一张卡片里上下两行，中间只有细分割线，没有任何间距
      private var recentAndDownloadsCard: some View {
          VStack(spacing: 0) {
@@ -5155,12 +5700,10 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
              profileEntryRow(
                  icon: "clock.fill",
                  iconTint: Color(red: 0.98, green: 0.60, blue: 0.18),
-@@ -621,46 +586,6 @@
-             .contentShape(Rectangle())
-         }
+@@ -623,46 +642,6 @@
          .buttonStyle(GlassPressButtonStyle(scale: 0.985))
--    }
--
+     }
+ 
 -    /// 支持项目：底部入口，点开赞助页面
 -    private var sponsorCard: some View {
 -        Button {
@@ -5199,10 +5742,89 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
 -            .sonicoveCardShadow(radius: 8, y: 3)
 -        }
 -        .buttonStyle(GlassPressButtonStyle(scale: 0.98))
-     }
- 
+-    }
+-
      /// 外观：跟随系统 / 浅色 / 深色（原设置页的「主题模式」，移到这里）
-@@ -1041,71 +966,6 @@
+     private var appearanceCard: some View {
+         VStack(alignment: .leading, spacing: 12) {
+@@ -751,6 +730,48 @@
+             isLoggedIn: kugouAuth.isLoggedIn,
+             action: {
+                 if kugouAuth.isLoggedIn { confirmKugouLogout = true } else { showKugouLogin = true }
++            }
++        )
++    }
++
++    private var qishuiAccountRow: some View {
++        accountPlatformRow(
++            brand: "BrandQishui",
++            title: sonicoveLocalized("汽水音乐", "Qishui Music"),
++            subtitle: qishuiAuth.isLoggedIn
++                ? (qishuiAuth.nickname.isEmpty ? sonicoveLocalized("已登录", "Signed in") : qishuiAuth.nickname)
++                : sonicoveLocalized("未登录 · 扫码登录同步歌单", "Not signed in"),
++            isLoggedIn: qishuiAuth.isLoggedIn,
++            action: {
++                if qishuiAuth.isLoggedIn { confirmQishuiLogout = true } else { showQishuiLogin = true }
++            }
++        )
++    }
++
++    private var kuwoAccountRow: some View {
++        accountPlatformRow(
++            brand: "BrandKuwo",
++            title: sonicoveLocalized("酷我音乐", "Kuwo Music"),
++            subtitle: additionalAuth.isLoggedIn(.kuwo)
++                ? sonicoveLocalized("已登录", "Signed in")
++                : sonicoveLocalized("未登录 · 网页登录 / 粘贴 Cookie", "Not signed in"),
++            isLoggedIn: additionalAuth.isLoggedIn(.kuwo),
++            action: {
++                if additionalAuth.isLoggedIn(.kuwo) { confirmKuwoLogout = true } else { showKuwoLogin = true }
++            }
++        )
++    }
++
++    private var miguAccountRow: some View {
++        accountPlatformRow(
++            brand: "BrandMigu",
++            title: sonicoveLocalized("咪咕音乐", "Migu Music"),
++            subtitle: additionalAuth.isLoggedIn(.migu)
++                ? sonicoveLocalized("已登录", "Signed in")
++                : sonicoveLocalized("未登录 · 网页登录 / 粘贴 Cookie", "Not signed in"),
++            isLoggedIn: additionalAuth.isLoggedIn(.migu),
++            action: {
++                if additionalAuth.isLoggedIn(.migu) { confirmMiguLogout = true } else { showMiguLogin = true }
+             }
+         )
+     }
+@@ -887,7 +908,10 @@
+ 
+             if (platformPrefs.isEnabled(SearchProvider.netease) && auth.isLoggedIn)
+                 || (platformPrefs.isEnabled(SearchProvider.qq) && qqAuth.isLoggedIn)
+-                || (platformPrefs.isEnabled(SearchProvider.kugou) && kugouAuth.isLoggedIn) {
++                || (platformPrefs.isEnabled(SearchProvider.kugou) && kugouAuth.isLoggedIn)
++                || (platformPrefs.isEnabled(SearchProvider.qishui) && qishuiAuth.isLoggedIn)
++                || (platformPrefs.isEnabled(SearchProvider.kuwo) && additionalAuth.isLoggedIn(.kuwo))
++                || (platformPrefs.isEnabled(SearchProvider.migu) && additionalAuth.isLoggedIn(.migu)) {
+                 platformStatusRow
+             }
+         }
+@@ -909,6 +933,15 @@
+             }
+             if platformPrefs.isEnabled(SearchProvider.kugou), kugouAuth.isLoggedIn {
+                 platformChip(imageName: "BrandKugou", name: "酷狗音乐", status: kugouAuth.nickname.isEmpty ? "已登录" : kugouAuth.nickname, badge: kugouAuth.vipBadge)
++            }
++            if platformPrefs.isEnabled(SearchProvider.qishui), qishuiAuth.isLoggedIn {
++                platformChip(imageName: "BrandQishui", name: "汽水音乐", status: qishuiAuth.nickname.isEmpty ? "已登录" : qishuiAuth.nickname, badge: qishuiAuth.membershipName)
++            }
++            if platformPrefs.isEnabled(SearchProvider.kuwo), additionalAuth.isLoggedIn(.kuwo) {
++                platformChip(imageName: "BrandKuwo", name: "酷我音乐", status: "已登录", badge: nil)
++            }
++            if platformPrefs.isEnabled(SearchProvider.migu), additionalAuth.isLoggedIn(.migu) {
++                platformChip(imageName: "BrandMigu", name: "咪咕音乐", status: "已登录", badge: nil)
+             }
+         }
+         .padding(.top, 2)
+@@ -1041,71 +1074,6 @@
          .buttonStyle(GlassPressButtonStyle(scale: 0.97))
      }
  
@@ -5274,7 +5896,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
      /// ID 右侧的音频柱状图：点击上传名片，长按删除当前名片
      private var profileCardButton: some View {
          Button {
-@@ -1169,7 +1029,7 @@
+@@ -1169,7 +1137,7 @@
                      Text("扫码加入交流群")
                          .font(SonicoveFont.appFont(15, .semibold))
                          .foregroundStyle(Color.sonicoveLabel)
@@ -5283,7 +5905,166 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
                          .font(SonicoveFont.appFont(11))
                          .foregroundStyle(Color.sonicoveComment)
                          .multilineTextAlignment(.center)
-@@ -1466,7 +1326,6 @@
+@@ -1196,6 +1164,8 @@
+     @EnvironmentObject private var auth: AuthStore
+     @ObservedObject private var qqAuth = QQMusicAuth.shared
+     @ObservedObject private var kugouAuth = KugouMusicAuth.shared
++    @ObservedObject private var qishuiAuth = QishuiAccountStore.shared
++    @ObservedObject private var additionalAuth = AdditionalPlatformAuth.shared
+     @ObservedObject private var platformPrefs = PlatformPreferenceStore.shared
+     @AppStorage("sonicove.language") private var languageRaw = AppLanguage.chinese.rawValue
+     @Environment(\.dismiss) private var dismiss
+@@ -1203,9 +1173,15 @@
+     @State private var showNeteaseLogin = false
+     @State private var showQQLogin = false
+     @State private var showKugouLogin = false
++    @State private var showQishuiLogin = false
++    @State private var showKuwoLogin = false
++    @State private var showMiguLogin = false
+     @State private var confirmNeteaseLogout = false
+     @State private var confirmQQLogout = false
+     @State private var confirmKugouLogout = false
++    @State private var confirmQishuiLogout = false
++    @State private var confirmKuwoLogout = false
++    @State private var confirmMiguLogout = false
+ 
+     private var isEnglish: Bool { languageRaw == AppLanguage.english.rawValue }
+     private var displayPlatformSummary: String {
+@@ -1232,6 +1208,9 @@
+                         if platformPrefs.isEnabled(SearchProvider.netease) { neteaseCard }
+                         if platformPrefs.isEnabled(SearchProvider.qq) { qqCard }
+                         if platformPrefs.isEnabled(SearchProvider.kugou) { kugouCard }
++                        if platformPrefs.isEnabled(SearchProvider.qishui) { qishuiCard }
++                        if platformPrefs.isEnabled(SearchProvider.kuwo) { kuwoCard }
++                        if platformPrefs.isEnabled(SearchProvider.migu) { miguCard }
+                     }
+                     .padding(16)
+                 }
+@@ -1256,6 +1235,17 @@
+         }
+         .sheet(isPresented: $showKugouLogin) {
+             KugouLoginSheet()
++                .environmentObject(theme)
++        }
++        .sheet(isPresented: $showQishuiLogin) {
++            QishuiLoginSheet()
++        }
++        .sheet(isPresented: $showKuwoLogin) {
++            AdditionalPlatformLoginSheet(kind: .kuwo)
++                .environmentObject(theme)
++        }
++        .sheet(isPresented: $showMiguLogin) {
++            AdditionalPlatformLoginSheet(kind: .migu)
+                 .environmentObject(theme)
+         }
+         .confirmationDialog("退出网易云登录？", isPresented: $confirmNeteaseLogout, titleVisibility: .visible) {
+@@ -1444,6 +1434,105 @@
+         .buttonStyle(GlassPressButtonStyle(scale: 0.97))
+     }
+ 
++    private var qishuiCard: some View {
++        accountHubCard(
++            brand: "BrandQishui",
++            title: "汽水音乐",
++            loggedIn: qishuiAuth.isLoggedIn,
++            nickname: qishuiAuth.nickname,
++            badge: qishuiAuth.membershipName,
++            loginHint: "未登录 · 扫码登录同步歌单",
++            onTap: {
++                if qishuiAuth.isLoggedIn { confirmQishuiLogout = true } else { showQishuiLogin = true }
++            }
++        )
++    }
++
++    private var kuwoCard: some View {
++        accountHubCard(
++            brand: "BrandKuwo",
++            title: "酷我音乐",
++            loggedIn: additionalAuth.isLoggedIn(.kuwo),
++            nickname: "",
++            badge: nil,
++            loginHint: "未登录 · 网页登录 / 粘贴 Cookie",
++            onTap: {
++                if additionalAuth.isLoggedIn(.kuwo) { confirmKuwoLogout = true } else { showKuwoLogin = true }
++            }
++        )
++    }
++
++    private var miguCard: some View {
++        accountHubCard(
++            brand: "BrandMigu",
++            title: "咪咕音乐",
++            loggedIn: additionalAuth.isLoggedIn(.migu),
++            nickname: "",
++            badge: nil,
++            loginHint: "未登录 · 网页登录 / 粘贴 Cookie",
++            onTap: {
++                if additionalAuth.isLoggedIn(.migu) { confirmMiguLogout = true } else { showMiguLogin = true }
++            }
++        )
++    }
++
++    private func accountHubCard(
++        brand: String,
++        title: String,
++        loggedIn: Bool,
++        nickname: String,
++        badge: String?,
++        loginHint: String,
++        onTap: @escaping () -> Void
++    ) -> some View {
++        Button {
++            SonicoveHaptics.tap()
++            onTap()
++        } label: {
++            HStack(spacing: 14) {
++                Image(brand)
++                    .resizable()
++                    .scaledToFit()
++                    .frame(width: 48, height: 48)
++                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
++                VStack(alignment: .leading, spacing: 3) {
++                    Text(title)
++                        .font(SonicoveFont.appFont(15, .semibold))
++                        .foregroundStyle(Color.sonicoveLabel)
++                    HStack(spacing: 6) {
++                        Group {
++                            if loggedIn {
++                                Text(nickname.isEmpty ? NSLocalizedString("已登录", comment: "") : nickname)
++                            } else {
++                                Text(LocalizedStringKey(loginHint))
++                            }
++                        }
++                        .font(SonicoveFont.appFont(12))
++                        .foregroundStyle(Color.sonicoveComment)
++                        .lineLimit(2)
++                        .minimumScaleFactor(0.8)
++                        if loggedIn, let badge {
++                            VIPBadgeView(text: badge)
++                        }
++                    }
++                }
++                Spacer()
++                Text(loggedIn ? "退出" : "登录")
++                    .font(SonicoveFont.appFont(13, .medium))
++                    .foregroundStyle(loggedIn ? Color.red : Color.sonicoveAmber)
++                    .padding(.horizontal, 14)
++                    .padding(.vertical, 6)
++                    .background { SonicoveSurface(shape: Capsule()) }
++            }
++            .padding(14)
++            .background {
++                SonicoveGlass(shape: RoundedRectangle(cornerRadius: 20, style: .continuous))
++            }
++            .contentShape(Rectangle())
++        }
++        .buttonStyle(GlassPressButtonStyle(scale: 0.97))
++    }
++
+ }
+ 
+ // MARK: - 设置页（外观 + 歌词翻译，从「我的」右上角齿轮进入）
+@@ -1466,7 +1555,6 @@
      @AppStorage(SonicoveLiquidTint.opacityKey) private var liquidTintOpacity = SonicoveLiquidTint.defaultOpacity
      // 界面精简开关
      @AppStorage("sonicove.hideAppearanceToggle") private var hideAppearanceToggle = false
@@ -5291,7 +6072,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
      @AppStorage("sonicove.globalFloatingDensity") private var globalFloatingDensity = 1.0
      @AppStorage("sonicove.globalFloatingSize") private var globalFloatingSize = 1.0
      @AppStorage("sonicove.globalFloatingSpeed") private var globalFloatingSpeed = 1.0
-@@ -1493,7 +1352,6 @@
+@@ -1493,7 +1581,6 @@
      @AppStorage("sonicove.audio.mixothers.v1") private var mixesWithOthers = false
      @AppStorage("sonicove.nowPlaying.enabled.v1") private var nowPlayingEnabled = true
      @AppStorage("sonicove.audioQuality") private var playbackAudioQualityRaw = SonicoveAudioQuality.hires.rawValue
@@ -5299,7 +6080,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
      @AppStorage(PlayerManager.playbackSourcePreferenceKey) private var playbackSourcePreferenceRaw = PlaybackSourcePreference.automatic.rawValue
      @AppStorage(NetworkAudioQuality.connectionAwareKey) private var connectionAwareQuality = false
      @AppStorage(NetworkAudioQuality.wifiOfficialKey) private var wifiPlaybackAudioQualityRaw = SonicoveAudioQuality.hires.rawValue
-@@ -1552,8 +1410,6 @@
+@@ -1552,8 +1639,6 @@
      @State private var wallpaperAppearanceTarget: SonicoveWallpaperAppearance = .light
      @State private var showFontImporter = false
      @State private var showGreetingFontImporter = false
@@ -5308,7 +6089,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
      @State private var backupDoc: BackupDocument?
      @State private var showExportBackup = false
      @State private var showRestorePicker = false
-@@ -1567,9 +1423,6 @@
+@@ -1567,9 +1652,6 @@
      @State private var backupMessage: String?
      @State private var clearingImageCache = false
      @State private var showAccountHub = false
@@ -5318,7 +6099,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
      @State private var disclaimerExpanded = false
      @State private var showFloatingImagePicker = false
      @State private var showTabVisibilitySettings = false
-@@ -1940,15 +1793,11 @@
+@@ -1940,15 +2022,11 @@
              }
              .ignoresSafeArea()
          }
@@ -5335,7 +6116,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
          ) { result in
              switch result {
              case .success:
-@@ -1962,24 +1811,6 @@
+@@ -1962,24 +2040,6 @@
          .sheet(isPresented: $showSourceManager) {
              ThirdPartySourceManagerSheet()
                  .environmentObject(theme)
@@ -5360,7 +6141,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
          }
          .sheet(isPresented: $showEqualizer) {
              EqualizerSettingsView()
-@@ -2086,15 +1917,14 @@
+@@ -2086,15 +2146,14 @@
      private var showPlaybackSettings: Bool { settingsMatches("播放 触感 锁屏 灵动岛 收藏") }
      private var showEqualizerSettings: Bool { settingsMatches("均衡器 音效") }
      private var showBackupSettings: Bool { settingsMatches("备份 恢复 导出 导入 缓存") }
@@ -5378,7 +6159,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
              || showListeningStatsSettings || showRuntimeSettings
      }
  
-@@ -2124,14 +1954,12 @@
+@@ -2124,14 +2183,12 @@
  
      @ViewBuilder
      private var utilitySettingsGroup: some View {
@@ -5395,7 +6176,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
                  if showSupportSettings { settingsSupportSection }
              }
          }
-@@ -2578,18 +2406,6 @@
+@@ -2578,18 +2635,6 @@
                      }
  
                      Divider().overlay(Color.sonicoveComment.opacity(0.15))
@@ -5414,7 +6195,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
                      Button {
                          showSourceManager = true
                          SonicoveHaptics.tap()
-@@ -2747,18 +2563,6 @@
+@@ -2747,18 +2792,6 @@
                              .font(SonicoveFont.appFont(15))
                              .foregroundStyle(Color.sonicoveLabel)
                          Text(sonicoveLocalized("主页右上角的浅色 / 深色切换入口不再显示", "Hides the light/dark switch in the top-right corner"))
@@ -5433,7 +6214,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
                              .font(SonicoveFont.appFont(11))
                              .foregroundStyle(Color.sonicoveComment)
                      }
-@@ -3676,35 +3480,6 @@
+@@ -3676,35 +3709,6 @@
          }
      }
  
@@ -5469,7 +6250,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
      /// 储存与下载：真实缓存统计 + 一键清理 + 下载音质 + 保存歌词
      @ViewBuilder
      private var storageSection: some View {
-@@ -3978,7 +3753,7 @@
+@@ -3978,7 +3982,7 @@
          }
          let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
          payload["sonicove.backup.meta"] = [
@@ -5478,7 +6259,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
              "created": ISO8601DateFormatter().string(from: Date()),
              "version": version,
              "includedAccounts": includeAccounts,
-@@ -4195,25 +3970,6 @@
+@@ -4195,25 +4199,6 @@
  
      private var settingsSupportSection: some View {
          VStack(alignment: .leading, spacing: 0) {
@@ -5504,7 +6285,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
              VStack(alignment: .leading, spacing: 8) {
                  Button {
                      withAnimation(.easeInOut(duration: 0.2)) { disclaimerExpanded.toggle() }
-@@ -4306,7 +4062,6 @@
+@@ -4306,7 +4291,6 @@
              .contentShape(Rectangle())
          }
          .buttonStyle(GlassPressButtonStyle(scale: 0.98))
@@ -7730,6 +8511,89 @@ deleted file mode 100644
 -        browserDownloadURL = try container.decodeIfPresent(String.self, forKey: .browserDownloadURL)
 -    }
 -}
+diff --git a/Sonicove/WebLoginDataCleaner.swift b/Sonicove/WebLoginDataCleaner.swift
+--- a/Sonicove/WebLoginDataCleaner.swift
++++ b/Sonicove/WebLoginDataCleaner.swift
+@@ -1,37 +1,42 @@
+-import Foundation
+-import WebKit
+-
+-enum WebLoginDataCleaner {
+-    static func clearNetEase() {
+-        clear(domains: ["music.163.com", "163.com"])
+-    }
+-
+-    static func clearQQMusic() {
+-        clear(domains: ["y.qq.com", "qq.com", "ptlogin2.qq.com"])
+-    }
+-
+-    static func clearKugou() {
+-        clear(domains: ["kugou.com", "login-user.kugou.com", "h5.kugou.com"])
+-    }
+-
+-    private static func clear(domains: [String]) {
+-        let store = WKWebsiteDataStore.default()
+-        store.httpCookieStore.getAllCookies { cookies in
+-            for cookie in cookies where domains.contains(where: { cookie.domain.contains($0) }) {
+-                store.httpCookieStore.delete(cookie)
+-            }
+-        }
+-        WKWebsiteDataStore.default().fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { records in
+-            let matched = records.filter { record in
+-                domains.contains { domain in
+-                    record.displayName.contains(domain) || domain.contains(record.displayName)
+-                }
+-            }
+-            WKWebsiteDataStore.default().removeData(
+-                ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+-                for: matched,
+-                completionHandler: {}
+-            )
+-        }
+-    }
+-}
++import Foundation
++import WebKit
++
++enum WebLoginDataCleaner {
++    static func clearNetEase() {
++        clear(domains: ["music.163.com", "163.com"])
++    }
++
++    static func clearQQMusic() {
++        clear(domains: ["y.qq.com", "qq.com", "ptlogin2.qq.com"])
++    }
++
++    static func clearKugou() {
++        clear(domains: ["kugou.com", "login-user.kugou.com", "h5.kugou.com"])
++    }
++
++    /// 酷我 / 咪咕（附加平台网页登录）
++    static func clear(domains: [String]) {
++        clearCookies(domains: domains)
++    }
++
++    private static func clearCookies(domains: [String]) {
++        let store = WKWebsiteDataStore.default()
++        store.httpCookieStore.getAllCookies { cookies in
++            for cookie in cookies where domains.contains(where: { cookie.domain.contains($0) }) {
++                store.httpCookieStore.delete(cookie)
++            }
++        }
++        WKWebsiteDataStore.default().fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { records in
++            let matched = records.filter { record in
++                domains.contains { domain in
++                    record.displayName.contains(domain) || domain.contains(record.displayName)
++                }
++            }
++            WKWebsiteDataStore.default().removeData(
++                ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
++                for: matched,
++                completionHandler: {}
++            )
++        }
++    }
++}
 diff --git a/project.yml b/project.yml
 --- a/project.yml
 +++ b/project.yml
@@ -7741,8 +8605,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.19"
-+        CURRENT_PROJECT_VERSION: "19"
++        MARKETING_VERSION: "0.0.20"
++        CURRENT_PROJECT_VERSION: "20"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
