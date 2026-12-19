@@ -1,3 +1,3 @@
-/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlayerView.swift:1205:21: error: argument 'singleLine' must precede argument 'lineSpacing'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/LocalMusicSection.swift:1336:30: error: cannot find 'store' in scope
 ** BUILD FAILED **
 The following build commands failed:
