@@ -684,7 +684,65 @@ new file mode 100644
 diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 --- a/Sonicove/CarPlaySupport.swift
 +++ b/Sonicove/CarPlaySupport.swift
-@@ -207,7 +207,7 @@
+@@ -29,6 +29,7 @@
+     private var refreshScheduled = false
+     private var contentTask: Task<Void, Never>?
+     private var contentGeneration = 0
++    private var nowPlayingButtonMode: PlayMode?
+ 
+     private var recommendTemplate: CPListTemplate?
+     private var curatedTemplate: CPListTemplate?
+@@ -95,6 +96,7 @@
+         curatedTemplate = nil
+         roamingTemplate = nil
+         libraryTemplate = nil
++        nowPlayingButtonMode = nil
+     }
+ 
+     private func scheduleRefresh() {
+@@ -146,10 +148,40 @@
+     }
+ 
+     private func refreshNowPlaying() {
+-        guard player?.currentSong != nil else { return }
+         let template = CPNowPlayingTemplate.shared
+         template.isUpNextButtonEnabled = false
+         template.isAlbumArtistButtonEnabled = false
++        guard let player, player.currentSong != nil else { return }
++        refreshNowPlayingButtons(template, player: player)
++    }
++
++    /// CarPlay 全屏播放页上的随机 / 循环按钮（对应系统 CPNowPlayingShuffleButton / CPNowPlayingRepeatButton）
++    private func refreshNowPlayingButtons(_ template: CPNowPlayingTemplate, player: PlayerManager) {
++        guard nowPlayingButtonMode != player.playMode else { return }
++        nowPlayingButtonMode = player.playMode
++        let mode = player.playMode
++        let shuffle = CPNowPlayingShuffleButton { [weak self] _ in
++            DispatchQueue.main.async {
++                guard let self, let player = self.player else { return }
++                player.setPlayMode(player.playMode == .shuffle ? .sequential : .shuffle)
++                self.scheduleRefresh()
++            }
++        }
++        shuffle.isSelected = (mode == .shuffle)
++        let repeatButton = CPNowPlayingRepeatButton { [weak self] _ in
++            DispatchQueue.main.async {
++                guard let self, let player = self.player else { return }
++                switch player.playMode {
++                case .sequential: player.setPlayMode(.repeatAll)
++                case .repeatAll: player.setPlayMode(.repeatOne)
++                case .repeatOne: player.setPlayMode(.sequential)
++                case .shuffle: player.setPlayMode(.repeatAll)
++                }
++                self.scheduleRefresh()
++            }
++        }
++        repeatButton.isSelected = (mode == .repeatAll || mode == .repeatOne)
++        template.updateNowPlayingButtons([shuffle, repeatButton])
+     }
+ 
+     private func refreshRecommend() {
+@@ -207,7 +239,7 @@
                  self?.pushTrackList(title: "每日推荐", tracks: daily)
                  completion()
              }
@@ -693,7 +751,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          }
  
          if !playlists.isEmpty {
-@@ -304,7 +304,7 @@
+@@ -304,7 +336,7 @@
  
          if sections.isEmpty {
              sections.append(CPListSection(items: [
@@ -702,7 +760,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              ]))
          }
          libraryTemplate.updateSections(sections)
-@@ -312,7 +312,7 @@
+@@ -312,7 +344,7 @@
  
      private func makePlaylistItem(_ playlist: Playlist) -> CPListItem {
          let detail = playlist.playCount > 0
@@ -10566,8 +10624,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.36"
-+        CURRENT_PROJECT_VERSION: "36"
++        MARKETING_VERSION: "0.0.37"
++        CURRENT_PROJECT_VERSION: "37"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
