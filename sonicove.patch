@@ -1626,8 +1626,12 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
                      .font(.system(size: 10))
                      .foregroundStyle(.white.opacity(0.5))
                      .lineLimit(1)
-@@ -182,7 +196,7 @@
-         let metrics = CodaControlMetrics(width: controlsWidth)
+@@ -179,10 +193,10 @@
+     private func artworkPage(size: CGSize) -> some View {
+         let inset: CGFloat = 24
+         let controlsWidth = max(0, min(size.width - inset * 2 - 16, 420))
+-        let metrics = CodaControlMetrics(width: controlsWidth)
++        let metrics = CodaControlMetrics(width: controlsWidth, compact: !appleShowVolume)
          let controlsHeight = metrics.progressHeight + metrics.progressGap
              + metrics.transportHeight + metrics.transportGap
 -            + metrics.volumeHeight + metrics.utilityGap + metrics.utilityHeight
@@ -1635,7 +1639,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
          let coverSide = max(0, min(controlsWidth, size.height - controlsHeight - 190))
  
          return VStack(spacing: 0) {
-@@ -190,10 +204,21 @@
+@@ -190,15 +204,26 @@
  
              artworkCard(side: coverSide, expanded: true)
                  .matchedGeometryEffect(id: "artwork", in: artworkNamespace)
@@ -1645,18 +1649,34 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
              trackInfoRow(width: controlsWidth)
 +                .modifier(layoutTransform(.title))
                  .padding(.bottom, 10)
-+
+ 
+-            Spacer(minLength: 8)
 +            if showLyricPreview && !lyrics.isEmpty {
 +                CodaMiniLyricsPreview(lyrics: lyrics, clock: clock) {
 +                    SonicoveHaptics.tap()
 +                    showLyrics = true
 +                }
 +                .modifier(layoutTransform(.previewLyric))
-+                .padding(.bottom, 8)
++                .padding(.bottom, appleShowVolume ? 8 : 2)
 +            }
++
++            Spacer(minLength: appleShowVolume ? 8 : 2)
  
-             Spacer(minLength: 8)
+             controlsBlock(width: controlsWidth, metrics: metrics, collapsed: false)
+-                .padding(.bottom, 10)
++                .padding(.bottom, appleShowVolume ? 10 : 4)
+         }
+         .frame(maxWidth: .infinity, maxHeight: .infinity)
+     }
+@@ -208,7 +233,7 @@
+     private func lyricsPage(size: CGSize) -> some View {
+         let inset: CGFloat = 24
+         let controlsWidth = max(0, min(size.width - inset * 2 - 16, 420))
+-        let metrics = CodaControlMetrics(width: controlsWidth)
++        let metrics = CodaControlMetrics(width: controlsWidth, compact: !appleShowVolume)
  
+         return VStack(spacing: 8) {
+             panelHeader(width: controlsWidth)
 @@ -262,41 +287,60 @@
              .padding(.top, 8)
              .padding(.bottom, 10)
@@ -1787,7 +1807,35 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
          }
          .frame(width: width)
          .offset(y: collapsed && !reduceMotion ? 90 : 0)
-@@ -618,6 +667,7 @@
+@@ -519,15 +568,21 @@
+ 
+ private struct CodaControlMetrics {
+     let scale: CGFloat
+-
+-    init(width: CGFloat) {
++    /// 紧凑模式：音量条隐藏时，把控件间距按比例收紧，省出的高度留给封面/预览歌词
++    let compact: Bool
++
++    init(width: CGFloat, compact: Bool = false) {
+         scale = min(1.15, max(0.95, width / 356))
+-    }
++        self.compact = compact
++    }
++
++    /// 间距系数：音量条在时保持 Coda 原比例，不在时收紧到 0.58
++    private var gapRatio: CGFloat { compact ? 0.58 : 1 }
+ 
+     var progressHeight: CGFloat { 46 * scale }
+-    var progressGap: CGFloat { 18 * scale }
+-    var transportHeight: CGFloat { 76 * scale }
+-    var transportGap: CGFloat { 26 * scale }
++    var progressGap: CGFloat { 18 * scale * gapRatio }
++    var transportHeight: CGFloat { (compact ? 68 : 76) * scale }
++    var transportGap: CGFloat { 26 * scale * gapRatio }
+     var volumeHeight: CGFloat { 30 * scale }
+     var utilityGap: CGFloat { 4 * scale }
+     var utilityHeight: CGFloat { 44 * scale }
+@@ -618,6 +673,7 @@
  
  private struct CodaTransportRow: View {
      @EnvironmentObject private var player: PlayerManager
@@ -1795,7 +1843,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
  
      let width: CGFloat
      var height: CGFloat = 72
-@@ -636,6 +686,7 @@
+@@ -636,6 +692,7 @@
                  SonicoveHaptics.tap()
                  player.previous()
              }
@@ -1803,7 +1851,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
  
              Button {
                  SonicoveHaptics.tap()
-@@ -657,11 +708,13 @@
+@@ -657,11 +714,13 @@
              }
              .buttonStyle(CodaPressButtonStyle())
              .accessibilityLabel(Text(player.isPlaying ? "暂停" : "播放"))
@@ -1817,7 +1865,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
              transportButton(icon: repeatIcon, size: 18 * glyphScale, active: repeatActive) {
                  player.togglePlayMode()
              }
-@@ -731,3 +784,53 @@
+@@ -731,3 +790,53 @@
          uiView.showsRouteButton = false
      }
  }
@@ -8153,7 +8201,25 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
 diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackView.swift
 --- a/Sonicove/ReferencePlaybackView.swift
 +++ b/Sonicove/ReferencePlaybackView.swift
-@@ -944,12 +944,12 @@
+@@ -806,12 +806,15 @@
+     let onComments: () -> Void
+ 
+     var body: some View {
+-        VStack(spacing: 15) {
++        // 音量条隐藏时把控制组之间的间距按比例收紧，把空间让给歌词
++        let groupSpacing: CGFloat = showVolume ? 15 : 9
++        let outerSpacing: CGFloat = showVolume ? 15 : 10
++        return VStack(spacing: outerSpacing) {
+             ReferenceScrubber()
+                 .modifier(AppleMusicLayoutTransform(entry: layout.progress))
+                 .contentShape(Rectangle())
+ 
+-            VStack(spacing: 15) {
++            VStack(spacing: groupSpacing) {
+                 HStack(spacing: 28) {
+                     Button {
+                         SonicoveHaptics.tap()
+@@ -944,12 +947,12 @@
                      .font(SonicoveFont.appFont(20, .bold))
                      .foregroundStyle(.white)
                  Spacer()
@@ -8168,7 +8234,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
                  VStack(spacing: 8) {
                      Image(systemName: "list.bullet")
                          .font(.system(size: 28, weight: .light))
-@@ -959,42 +959,66 @@
+@@ -959,42 +962,66 @@
                  .foregroundStyle(.white.opacity(0.5))
                  .frame(maxWidth: .infinity, maxHeight: .infinity)
              } else {
@@ -8264,7 +8330,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
      }
  
      /// 连续拖动：手指每越过一行就把这首歌移到那一行，松手才结束
-@@ -1002,7 +1026,7 @@
+@@ -1002,7 +1029,7 @@
          AnyGesture(
          DragGesture(minimumDistance: 4, coordinateSpace: .named("queueList"))
              .onChanged { value in
@@ -8273,7 +8339,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
                  if dragStartRow == nil {
                      dragStartRow = row
                      dragCurrentRow = row
-@@ -1015,7 +1039,7 @@
+@@ -1015,7 +1042,7 @@
                  // 降低灵敏度：只有拖过约 0.75 行才换位，避免手一抖就乱序
                  let steps = (value.translation.height / (Self.rowHeight * 0.75)).rounded(.towardZero)
                  let delta = Int(steps)
@@ -8282,7 +8348,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
                  guard target != dragCurrentRow else { return }
                  dragCurrentRow = target
                  moveDraggedSong(toRow: target)
-@@ -1032,17 +1056,13 @@
+@@ -1032,17 +1059,13 @@
          )
      }
  
@@ -8304,7 +8370,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
          withAnimation(.easeInOut(duration: 0.16)) {
              player.moveQueueItemToFinalIndex(from: from, to: finalIndex)
          }
-@@ -1050,9 +1070,9 @@
+@@ -1050,9 +1073,9 @@
  
      /// 在排序状态下向左滑可以移除歌曲
      private func deleteUpcomingRow(at offsets: IndexSet) {
@@ -8317,7 +8383,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
          }
      }
  
-@@ -1091,6 +1111,10 @@
+@@ -1091,6 +1114,10 @@
  
      let index: Int
      let song: Song
@@ -8328,7 +8394,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
      /// 正在被拖动（高亮三横杠）
      var isReordering: Bool = false
      /// 拖动排序手势：只挂在右侧三横杠上，避免整行滑动被吃掉
-@@ -1107,13 +1131,18 @@
+@@ -1107,13 +1134,18 @@
                      CoverImage(url: customCovers.url(for: song) ?? song.coverURL, size: 46, cornerRadius: 8)
  
                      VStack(alignment: .leading, spacing: 3) {
@@ -8352,7 +8418,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
                              .lineLimit(1)
                      }
  
-@@ -1121,7 +1150,7 @@
+@@ -1121,7 +1153,7 @@
  
                      Text(song.formattedDuration)
                          .font(SonicoveFont.appFont(11, .regular, .monospaced))
@@ -8361,7 +8427,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
                  }
                  .contentShape(Rectangle())
              }
-@@ -1140,6 +1169,7 @@
+@@ -1140,6 +1172,7 @@
              Button("从播放列表移除", role: .destructive) {
                  player.removeFromQueue(at: index)
              }
@@ -8369,7 +8435,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
          }
          .accessibilityLabel("\(song.name)，\(song.artists)")
      }
-@@ -1226,6 +1256,10 @@
+@@ -1226,6 +1259,10 @@
      let primary: Color
      let secondary: Color
      let lyricOffset: CGFloat
@@ -8380,7 +8446,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
      let onTapLine: (LyricLine) -> Void
  
      @State private var lyricCenters: [UUID: CGFloat] = [:]
-@@ -1278,7 +1312,7 @@
+@@ -1278,7 +1315,7 @@
              } else {
                  ScrollViewReader { proxy in
                      ScrollView(showsIndicators: false) {
@@ -8389,7 +8455,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
                              Color.clear.frame(height: max(88, viewportHeight * 0.30))
                              ForEach(lyrics) { line in
                                  lyricLine(line, isFocused: line.id == currentVisualLyricID, proxy: proxy)
-@@ -1344,47 +1378,44 @@
+@@ -1344,47 +1381,44 @@
          let isSelected = selectedLyricID == line.id || (isDraggingLyrics && isFocused)
          let visualFocus = isFocused || isSelected
          let isActive = line.id == currentPlaybackLyricID
@@ -8465,7 +8531,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
          .blur(radius: visualFocus ? 0 : 0.7)
          .onTapGesture {
              scheduleLyricSelection(line.id)
-@@ -1397,6 +1428,34 @@
+@@ -1397,6 +1431,34 @@
                  }
          )
          .animation(.spring(response: 0.28, dampingFraction: 0.88), value: visualFocus)
@@ -10421,8 +10487,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.33"
-+        CURRENT_PROJECT_VERSION: "33"
++        MARKETING_VERSION: "0.0.34"
++        CURRENT_PROJECT_VERSION: "34"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
