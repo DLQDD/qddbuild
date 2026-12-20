@@ -6019,7 +6019,48 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          .blur(radius: visualFocus ? 0 : 0.7)
          .onTapGesture {
              scheduleVinylLyricSelection(index)
-@@ -5173,8 +5181,16 @@
+@@ -2874,21 +2882,26 @@
+     /// 封面下歌词阅览：最多 5 行，跟随当前播放行自动滚动预览
+     private var lyricPreviewBox: some View {
+         let rows = lyricPreviewRows
+-        return VStack(spacing: 3) {
++        // 经典封面预览歌词字号：原 12pt 太小（用户反馈），手机 16pt、iPad 19pt（与全屏歌词风格一致）。
++        let isPad = UIDevice.current.userInterfaceIdiom == .pad
++        let fontSize: CGFloat = isPad ? 19 : 16
++        let rowHeight = fontSize * 1.32
++        let spacing: CGFloat = 4
++        return VStack(spacing: spacing) {
+             if rows.isEmpty {
+                 Text("暂无歌词，点击封面查看完整歌词")
+-                    .font(SonicoveFont.appFont(12))
++                    .font(SonicoveFont.appFont(isPad ? 16 : 13))
+                     .foregroundStyle(albumPreviewDimForeground)
+                     .lineLimit(1)
+                     .frame(maxWidth: .infinity)
+             } else {
+                 ForEach(Array(rows.enumerated()), id: \.offset) { index, item in
+-                    HStack(spacing: 6) {
++                    HStack(spacing: 7) {
+                         Text(item.isCurrent ? "●" : "·")
+-                            .font(SonicoveFont.appFont(8))
++                            .font(SonicoveFont.appFont(isPad ? 11 : 9))
+                             .foregroundStyle(item.isCurrent ? albumPreviewLyricColor : albumPreviewDimColor.opacity(0.5))
+                         Text(item.text)
+-                            .font(SonicoveFont.appFont(12, item.isCurrent ? .semibold : .regular))
++                            .font(SonicoveFont.appFont(fontSize, item.isCurrent ? .semibold : .regular))
+                             .foregroundStyle(item.isCurrent ? albumPreviewForeground : albumPreviewDimForeground)
+                             .lineLimit(1)
+                             .minimumScaleFactor(0.7)
+@@ -2898,7 +2911,7 @@
+                 }
+             }
+         }
+-        .frame(height: 5 * 18 + 4 * 3)
++        .frame(height: 5 * rowHeight + 4 * spacing)
+         .padding(.horizontal, 40)
+         .contentShape(Rectangle())
+         .onTapGesture { toggleLyrics() }
+@@ -5173,8 +5186,16 @@
              cacheKey = "qq:\(song.qqMid ?? song.identityKey)"
          } else if song.source == .kuwo || song.source == .migu {
              cacheKey = "\(song.source.rawValue):\(song.id)"
@@ -6036,7 +6077,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          }
          if let cached = LyricsCache.shared.value(for: cacheKey) {
              apply(LyricParser.parse(
-@@ -5202,6 +5218,12 @@
+@@ -5202,6 +5223,12 @@
              if let lrc = try? await AdditionalCatalogSearchAPI.lyric(for: song), !lrc.isEmpty {
                  apply(LyricParser.parse(lrc))
                  LyricsCache.shared.save(lyric: lrc, translation: nil, for: cacheKey)
@@ -6049,7 +6090,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
              }
          } else {
              if let (lrc, tlyric, yrc) = try? await NetEaseAPI.shared.lyricWithTranslation(id: song.id) {
-@@ -5608,6 +5630,8 @@
+@@ -5608,6 +5635,8 @@
      var tiltY: CGFloat = 0
      /// 歌词进度偏移（秒）：正数提前、负数延后
      var lyricOffset: CGFloat = 0
@@ -6058,7 +6099,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
      let onTapLine: (LyricLine) -> Void
  
      /// 长按歌词进入多选复制模式（可多选 / 全选复制）
-@@ -5844,8 +5868,9 @@
+@@ -5844,8 +5873,9 @@
                  .blur(radius: blurRadius)
                  .scaleEffect(isFocused ? 1.05 : 1, anchor: .leading)
                  .multilineTextAlignment(alignment == .leading ? .leading : .center)
@@ -9416,8 +9457,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.26"
-+        CURRENT_PROJECT_VERSION: "26"
++        MARKETING_VERSION: "0.0.27"
++        CURRENT_PROJECT_VERSION: "27"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
