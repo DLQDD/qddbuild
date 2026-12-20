@@ -6149,7 +6149,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .kuwo, .migu, .qishui:
              return await UnblockService.resolve(
-@@ -1740,9 +1583,254 @@
+@@ -1740,8 +1583,253 @@
                  songSource: song.source,
                  quality: quality,
                  strict: strict,
@@ -6158,7 +6158,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +                allowPlatformFallback: platformFallback,
 +                exactQuality: exactQuality
              )
-         }
++        }
 +    }
 +
 +    /// 严格音质降级链的单次命中结果。
@@ -6395,15 +6395,14 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +    }
 +
 +    /// 降级链命中其它平台的同名歌曲时，替换队列里的当前曲目，保证歌名/歌词/操作一致。
++    /// 静默切换，不弹 Toast。
 +    @MainActor
 +    private func applyLadderSongSwitch(from original: Song, to target: Song) {
 +        guard target.identityKey != original.identityKey else { return }
 +        if queue.indices.contains(currentIndex) {
 +            queue[currentIndex] = target
-+        }
-+        ToastCenter.shared.show("当前平台该音质不可用，已切换到\(platformName(for: target.source))", duration: 2.5)
+         }
      }
- 
  
 @@ -2109,22 +2197,37 @@
              interruptionResumeWorkItem?.cancel()
@@ -10487,8 +10486,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.34"
-+        CURRENT_PROJECT_VERSION: "34"
++        MARKETING_VERSION: "0.0.35"
++        CURRENT_PROJECT_VERSION: "35"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
