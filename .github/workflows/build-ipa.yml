@@ -95,9 +95,9 @@ jobs:
         if: success()
         run: |
           cd src
-          rm -rf CarPlayPayload
-          mkdir -p CarPlayPayload
-          cp -R build/Build/Products/Release-iphoneos/Sonicove.app CarPlayPayload/
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Sonicove.app Payload/
           cat > carplay.entitlements <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -112,7 +112,7 @@ jobs:
           </dict>
           </plist>
           PLIST
-          APP=CarPlayPayload/Sonicove.app
+          APP=Payload/Sonicove.app
           if [ -d "$APP/Frameworks" ]; then
             for f in "$APP"/Frameworks/*; do
               codesign --force --sign - "$f" || true
@@ -129,7 +129,7 @@ jobs:
           echo "=== entitlements embedded ==="
           codesign -d --entitlements :- "$APP" || true
           rm -f Sonicove-carplay.ipa
-          zip -qry Sonicove-carplay.ipa CarPlayPayload
+          zip -qry Sonicove-carplay.ipa Payload
           ls -la Sonicove-carplay.ipa
 
       - name: Commit IPA
