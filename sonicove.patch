@@ -531,7 +531,37 @@ diff --git a/Sonicove/ArtistHomeSheet.swift b/Sonicove/ArtistHomeSheet.swift
                      }
                  }
  
-@@ -303,55 +304,15 @@
+@@ -275,23 +276,13 @@
+                     .font(SonicoveFont.appFont(13, .medium))
+                     .foregroundStyle(Color.sonicoveComment)
+                 Spacer(minLength: 8)
+-                Button {
+-                    SonicoveHaptics.tap()
++                BatchDownloadCapsule(
++                    onDark: false,
++                    title: sonicoveLocalized("批量下载", "Download all"),
++                    disabled: displayedHotSongs.isEmpty
++                ) {
+                     showDownload = true
+-                } label: {
+-                    HStack(spacing: 6) {
+-                        Image(systemName: "arrow.down.circle.fill")
+-                            .font(.system(size: 14, weight: .semibold))
+-                        Text(sonicoveLocalized("批量下载", "Download all"))
+-                            .font(SonicoveFont.appFont(13, .semibold))
+-                    }
+-                    .foregroundStyle(Color.sonicoveAmber)
+-                    .padding(.horizontal, 14)
+-                    .padding(.vertical, 7)
+-                    .background(Capsule().fill(Color.sonicoveAmber.opacity(0.14)))
+-                }
+-                .buttonStyle(GlassPressButtonStyle(scale: 0.96))
+-                .disabled(displayedHotSongs.isEmpty)
++                }
+             }
+             .padding(.horizontal, 16)
+ 
+@@ -303,55 +294,15 @@
              } else {
                  LazyVStack(spacing: 0) {
                      ForEach(Array(displayedHotSongs.enumerated()), id: \.element.identityKey) { index, song in
@@ -1616,7 +1646,99 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
  
              Spacer(minLength: 8)
  
-@@ -382,7 +405,7 @@
+@@ -262,41 +285,60 @@
+             .padding(.top, 8)
+             .padding(.bottom, 10)
+ 
+-            ScrollView(.vertical, showsIndicators: false) {
+-                LazyVStack(spacing: 0) {
+-                    ForEach(Array(player.queue.enumerated()), id: \.element.identityKey) { index, item in
+-                        Button {
+-                            SonicoveHaptics.tap()
+-                            player.play(songs: player.queue, startAt: index)
+-                        } label: {
+-                            HStack(spacing: 12) {
+-                                Text("\(index + 1)")
+-                                    .font(.system(size: 12, weight: .medium))
+-                                    .foregroundStyle(.white.opacity(isCurrent(item) ? 0.9 : 0.4))
+-                                    .frame(width: 24, alignment: .trailing)
+-                                VStack(alignment: .leading, spacing: 2) {
+-                                    Text(item.name)
+-                                        .font(.system(size: 14.5, weight: isCurrent(item) ? .semibold : .regular))
+-                                        .foregroundStyle(.white.opacity(isCurrent(item) ? 1 : 0.86))
+-                                        .lineLimit(1)
+-                                    Text(item.artists)
+-                                        .font(.system(size: 11.5))
+-                                        .foregroundStyle(.white.opacity(0.5))
+-                                        .lineLimit(1)
++            ScrollViewReader { proxy in
++                ScrollView(.vertical, showsIndicators: false) {
++                    LazyVStack(spacing: 0) {
++                        ForEach(Array(player.queue.enumerated()), id: \.element.identityKey) { index, item in
++                            Button {
++                                SonicoveHaptics.tap()
++                                player.play(songs: player.queue, startAt: index)
++                            } label: {
++                                HStack(spacing: 12) {
++                                    Text("\(index + 1)")
++                                        .font(.system(size: 12, weight: .medium))
++                                        .foregroundStyle(.white.opacity(isCurrent(item) ? 0.9 : 0.4))
++                                        .frame(width: 24, alignment: .trailing)
++                                    VStack(alignment: .leading, spacing: 2) {
++                                        Text(item.name)
++                                            .font(.system(size: 14.5, weight: isCurrent(item) ? .semibold : .regular))
++                                            .foregroundStyle(.white.opacity(isCurrent(item) ? 1 : 0.86))
++                                            .lineLimit(1)
++                                        Text(item.artists)
++                                            .font(.system(size: 11.5))
++                                            .foregroundStyle(.white.opacity(0.5))
++                                            .lineLimit(1)
++                                    }
++                                    Spacer(minLength: 8)
++                                    Text(item.formattedDuration)
++                                        .font(.system(size: 11))
++                                        .foregroundStyle(.white.opacity(0.4))
+                                 }
+-                                Spacer(minLength: 8)
+-                                Text(item.formattedDuration)
+-                                    .font(.system(size: 11))
+-                                    .foregroundStyle(.white.opacity(0.4))
++                                .padding(.horizontal, 24)
++                                .padding(.vertical, 9)
++                                .contentShape(Rectangle())
+                             }
+-                            .padding(.horizontal, 24)
+-                            .padding(.vertical, 9)
+-                            .contentShape(Rectangle())
++                            .buttonStyle(.plain)
++                            .id(item.identityKey)
+                         }
+-                        .buttonStyle(.plain)
+                     }
+-                }
+-                .padding(.bottom, 40)
++                    .padding(.bottom, 40)
++                }
++                // 打开待播清单时直接定位到当前正在播的那首诗
++                .onAppear { scrollQueueToCurrent(proxy: proxy, animated: false) }
++                .onChange(of: player.currentIndex) { _ in scrollQueueToCurrent(proxy: proxy, animated: true) }
++            }
++        }
++    }
++
++    private func scrollQueueToCurrent(proxy: ScrollViewProxy, animated: Bool) {
++        guard let current = player.currentSong else { return }
++        DispatchQueue.main.async {
++            if animated {
++                withAnimation(.easeInOut(duration: 0.25)) {
++                    proxy.scrollTo(current.identityKey, anchor: .center)
++                }
++            } else {
++                proxy.scrollTo(current.identityKey, anchor: .center)
+             }
+         }
+     }
+@@ -382,7 +424,7 @@
                      .font(.system(size: 19, weight: .semibold))
                      .foregroundStyle(.white)
                      .lineLimit(1)
@@ -1625,7 +1747,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
                      .font(.system(size: 16))
                      .foregroundStyle(.white.opacity(0.6))
                      .lineLimit(1)
-@@ -416,20 +439,23 @@
+@@ -416,20 +458,23 @@
                           tint: .white,
                           showsRemaining: true)
                  .frame(width: width)
@@ -1650,7 +1772,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
          }
          .frame(width: width)
          .offset(y: collapsed && !reduceMotion ? 90 : 0)
-@@ -618,6 +644,7 @@
+@@ -618,6 +663,7 @@
  
  private struct CodaTransportRow: View {
      @EnvironmentObject private var player: PlayerManager
@@ -1658,7 +1780,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
  
      let width: CGFloat
      var height: CGFloat = 72
-@@ -636,6 +663,7 @@
+@@ -636,6 +682,7 @@
                  SonicoveHaptics.tap()
                  player.previous()
              }
@@ -1666,7 +1788,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
  
              Button {
                  SonicoveHaptics.tap()
-@@ -657,11 +685,13 @@
+@@ -657,11 +704,13 @@
              }
              .buttonStyle(CodaPressButtonStyle())
              .accessibilityLabel(Text(player.isPlaying ? "暂停" : "播放"))
@@ -1680,7 +1802,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
              transportButton(icon: repeatIcon, size: 18 * glyphScale, active: repeatActive) {
                  player.togglePlayMode()
              }
-@@ -731,3 +761,53 @@
+@@ -731,3 +780,53 @@
          uiView.showsRouteButton = false
      }
  }
@@ -1737,7 +1859,49 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
 diff --git a/Sonicove/Components.swift b/Sonicove/Components.swift
 --- a/Sonicove/Components.swift
 +++ b/Sonicove/Components.swift
-@@ -1908,6 +1908,11 @@
+@@ -1289,6 +1289,41 @@
+     }
+ }
+ 
++// MARK: - 批量下载胶囊（列表页共用，低强调不突兀）
++
++/// 列表页「N 首歌曲 + 批量下载」行的胶囊按钮。
++/// `onDark`：页面是深色底（沉浸页白字）→ 半透明白底白字胶囊；否则 → 淡琥珀底 + 琥珀色字。
++struct BatchDownloadCapsule: View {
++    var onDark = true
++    var title: String = "批量下载"
++    var icon: String = "arrow.down.circle"
++    var disabled = false
++    let action: () -> Void
++
++    var body: some View {
++        Button {
++            SonicoveHaptics.tap()
++            action()
++        } label: {
++            HStack(spacing: 5) {
++                Image(systemName: icon)
++                    .font(.system(size: 14, weight: .semibold))
++                Text(title)
++                    .font(SonicoveFont.appFont(13, .semibold))
++            }
++            .foregroundStyle(onDark ? AnyShapeStyle(Color.white.opacity(0.86)) : AnyShapeStyle(Color.sonicoveAmber))
++            .padding(.horizontal, 12)
++            .padding(.vertical, 7)
++            .background {
++                Capsule().fill(onDark ? Color.white.opacity(0.12) : Color.sonicoveAmber.opacity(0.14))
++            }
++        }
++        .buttonStyle(GlassPressButtonStyle(scale: 0.96))
++        .disabled(disabled)
++        .opacity(disabled ? 0.5 : 1)
++    }
++}
++
+ // MARK: - 区块标题
+ 
+ struct SectionHeader: View {
+@@ -1908,6 +1943,11 @@
      /// 额外动作（本地歌单的「添加歌曲」）
      var extraActionIcon: String? = nil
      var onExtraAction: (() -> Void)? = nil
@@ -1749,7 +1913,7 @@ diff --git a/Sonicove/Components.swift b/Sonicove/Components.swift
  
      @State private var searchText = ""
      @State private var showSearch = false
-@@ -2040,6 +2045,7 @@
+@@ -2040,6 +2080,7 @@
                  }
                  .ignoresSafeArea(edges: .top)
                  .sonicoveScrollIndicatorsHidden()
@@ -1757,7 +1921,7 @@ diff --git a/Sonicove/Components.swift b/Sonicove/Components.swift
  
                  // 浮在封面上的返回 / 搜索圆钮
                  HStack {
-@@ -2058,6 +2064,35 @@
+@@ -2058,6 +2099,35 @@
                      }
                      .buttonStyle(GlassPressButtonStyle(scale: 0.94))
                      .accessibilityLabel("搜索歌单内歌曲")
@@ -1793,7 +1957,33 @@ diff --git a/Sonicove/Components.swift b/Sonicove/Components.swift
                  }
                  .padding(.horizontal, 16)
                  .padding(.top, geo.safeAreaInsets.top + 2)
-@@ -2302,3 +2337,16 @@
+@@ -2192,23 +2262,9 @@
+                 .font(SonicoveFont.appFont(13, .semibold))
+                 .foregroundStyle(.white.opacity(0.62))
+             Spacer(minLength: 8)
+-            Button {
+-                SonicoveHaptics.tap()
++            BatchDownloadCapsule(onDark: true, disabled: filteredSongs.isEmpty) {
+                 showDownload = true
+-            } label: {
+-                HStack(spacing: 6) {
+-                    Image(systemName: "arrow.down.circle.fill")
+-                        .font(.system(size: 15, weight: .semibold))
+-                    Text("批量下载")
+-                        .font(SonicoveFont.appFont(13, .semibold))
+-                }
+-                .foregroundStyle(Color.sonicoveAmber)
+-                .padding(.horizontal, 14)
+-                .padding(.vertical, 8)
+-                .background(Capsule().fill(Color.sonicoveAmber.opacity(0.18)))
+-            }
+-            .buttonStyle(GlassPressButtonStyle(scale: 0.96))
+-            .disabled(filteredSongs.isEmpty)
++            }
+         }
+         .padding(.top, 2)
+         .sheet(isPresented: $showDownload) {
+@@ -2302,3 +2358,16 @@
          modifier(SonicovePullToRefresh(threshold: threshold, action: action))
      }
  }
@@ -1930,7 +2120,32 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      /// 平台选择（网易云 / QQ音乐 / 酷狗音乐，样式与搜索页一致）
-@@ -967,51 +934,11 @@
+@@ -929,22 +896,9 @@
+                     .font(SonicoveFont.appFont(13, .medium))
+                     .foregroundStyle(Color.sonicoveComment)
+                 Spacer(minLength: 8)
+-                Button {
+-                    SonicoveHaptics.tap()
++                BatchDownloadCapsule(onDark: false) {
+                     showRecommendDownload = true
+-                } label: {
+-                    HStack(spacing: 6) {
+-                        Image(systemName: "arrow.down.circle")
+-                            .font(.system(size: 14, weight: .semibold))
+-                        Text("批量下载")
+-                            .font(SonicoveFont.appFont(13, .semibold))
+-                    }
+-                    .foregroundStyle(.white)
+-                    .padding(.horizontal, 14)
+-                    .padding(.vertical, 8)
+-                    .background { Capsule().fill(Color.sonicoveAmber) }
+-                }
+-                .buttonStyle(GlassPressButtonStyle(scale: 0.96))
++                }
+             }
+             VStack(spacing: 0) {
+                 ForEach(Array(dailySongs.enumerated()), id: \.element.identityKey) { index, song in
+@@ -967,51 +921,11 @@
      }
  
      private func recommendSongRow(index: Int, song: Song) -> some View {
@@ -1985,7 +2200,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      // MARK: - 排行榜（竖排行列表）
-@@ -2357,7 +2284,8 @@
+@@ -2357,7 +2271,8 @@
                      title: name,
                      subtitle: "QQ音乐",
                      countText: "\(tracks.count) 首",
@@ -1995,7 +2210,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2377,14 +2305,14 @@
+@@ -2377,14 +2292,14 @@
      }
  
      @MainActor
@@ -2012,7 +2227,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2471,6 +2399,7 @@
+@@ -2471,6 +2386,7 @@
                      }
                      .sonicoveScrollContentBackgroundHidden()
                      .listStyle(.plain)
@@ -2020,7 +2235,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  }
              }
              }
-@@ -2704,7 +2633,8 @@
+@@ -2704,7 +2620,8 @@
                      title: sonicoveChartName(topList.name),
                      subtitle: "网易云音乐",
                      countText: "\(tracks.count) 首 · \(sonicoveChartSubtitle(topList.updateFrequency))",
@@ -2030,7 +2245,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2750,14 +2680,14 @@
+@@ -2750,14 +2667,14 @@
      }
  
      @MainActor
@@ -2047,7 +2262,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2824,7 +2754,8 @@
+@@ -2824,7 +2741,8 @@
                      title: topList.name,
                      subtitle: "酷狗音乐",
                      countText: "\(tracks.count) 首",
@@ -2057,7 +2272,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2873,14 +2804,14 @@
+@@ -2873,14 +2791,14 @@
      }
  
      @MainActor
@@ -2074,7 +2289,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2888,7 +2819,7 @@
+@@ -2888,7 +2806,7 @@
              errorMessage = nil
          }
          do {
@@ -3927,6 +4142,33 @@ diff --git a/Sonicove/LocalMusicSection.swift b/Sonicove/LocalMusicSection.swift
                  }
              }
          }
+@@ -1103,24 +1403,9 @@
+                     .font(SonicoveFont.appFont(12, .medium))
+                     .foregroundStyle(Color.sonicoveComment)
+                 Spacer(minLength: 8)
+-                Button {
+-                    SonicoveHaptics.tap()
++                BatchDownloadCapsule(onDark: false, disabled: songs.isEmpty) {
+                     showDownload = true
+-                } label: {
+-                    // 参考视频：红底白字的「批量下载」胶囊
+-                    HStack(spacing: 6) {
+-                        Image(systemName: "arrow.down.circle.fill")
+-                            .font(.system(size: 14, weight: .semibold))
+-                        Text("批量下载")
+-                            .font(SonicoveFont.appFont(13, .semibold))
+-                    }
+-                    .foregroundStyle(.white)
+-                    .padding(.horizontal, 14)
+-                    .padding(.vertical, 7)
+-                    .background { Capsule().fill(Color.sonicoveAmber) }
+-                }
+-                .buttonStyle(GlassPressButtonStyle(scale: 0.96))
+-                .disabled(songs.isEmpty)
++                }
+             }
+         }
+         .sheet(isPresented: $showDownload) {
 diff --git a/Sonicove/LockScreenLyricsManager.swift b/Sonicove/LockScreenLyricsManager.swift
 new file mode 100644
 --- /dev/null
@@ -6610,6 +6852,31 @@ diff --git a/Sonicove/PlaylistSquareView.swift b/Sonicove/PlaylistSquareView.swi
          }
          .frame(maxWidth: .infinity, alignment: .leading)
      }
+@@ -381,22 +351,9 @@
+                     .font(SonicoveFont.appFont(13, .medium))
+                     .foregroundStyle(Color.sonicoveComment)
+                 Spacer(minLength: 8)
+-                Button {
+-                    SonicoveHaptics.tap()
++                BatchDownloadCapsule(onDark: false, disabled: hotSongs.isEmpty) {
+                     showHotDownload = true
+-                } label: {
+-                    HStack(spacing: 6) {
+-                        Image(systemName: "arrow.down.circle.fill")
+-                            .font(.system(size: 14, weight: .semibold))
+-                        Text("批量下载")
+-                            .font(SonicoveFont.appFont(13, .semibold))
+-                    }
+-                    .foregroundStyle(Color.sonicoveAmber)
+-                    .padding(.horizontal, 14)
+-                    .padding(.vertical, 8)
+-                    .background(Capsule().fill(Color.sonicoveAmber.opacity(0.14)))
+-                }
+-                .buttonStyle(GlassPressButtonStyle(scale: 0.96))
++                }
+             }
+             LazyVStack(spacing: 0) {
+                 ForEach(Array(hotSongs.enumerated()), id: \.element.identityKey) { index, song in
 diff --git a/Sonicove/PlaylistView.swift b/Sonicove/PlaylistView.swift
 --- a/Sonicove/PlaylistView.swift
 +++ b/Sonicove/PlaylistView.swift
@@ -7886,21 +8153,103 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
                  VStack(spacing: 8) {
                      Image(systemName: "list.bullet")
                          .font(.system(size: 28, weight: .light))
-@@ -961,10 +961,12 @@
+@@ -959,42 +959,66 @@
+                 .foregroundStyle(.white.opacity(0.5))
+                 .frame(maxWidth: .infinity, maxHeight: .infinity)
              } else {
-                 ScrollView(showsIndicators: false) {
-                     LazyVStack(spacing: 0) {
+-                ScrollView(showsIndicators: false) {
+-                    LazyVStack(spacing: 0) {
 -                        ForEach(Array(player.upcomingQueue.prefix(100).enumerated()), id: \.element.index) { row, item in
-+                        ForEach(Array(player.queueRows.enumerated()), id: \.element.id) { row, item in
-                             AppleMusicCompactQueueRow(
-                                 index: item.index,
-                                 song: item.song,
-+                                isCurrent: item.state == .current,
-+                                isPlayed: item.state == .played,
-                                 isReordering: draggedKey == item.song.identityKey,
-                                 dragGesture: reorderGesture(row: row, song: item.song)
-                             )
-@@ -1002,7 +1004,7 @@
+-                            AppleMusicCompactQueueRow(
+-                                index: item.index,
+-                                song: item.song,
+-                                isReordering: draggedKey == item.song.identityKey,
+-                                dragGesture: reorderGesture(row: row, song: item.song)
+-                            )
+-                            .frame(height: Self.rowHeight)
+-                            .background {
+-                                if draggedKey == item.song.identityKey {
+-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+-                                        .fill(Color.white.opacity(0.10))
++                ScrollViewReader { proxy in
++                    ScrollView(showsIndicators: false) {
++                        LazyVStack(spacing: 0) {
++                            ForEach(Array(player.queueRows.enumerated()), id: \.element.id) { row, item in
++                                AppleMusicCompactQueueRow(
++                                    index: item.index,
++                                    song: item.song,
++                                    isCurrent: item.state == .current,
++                                    isPlayed: item.state == .played,
++                                    isReordering: draggedKey == item.song.identityKey,
++                                    dragGesture: reorderGesture(row: row, song: item.song)
++                                )
++                                .frame(height: Self.rowHeight)
++                                .background {
++                                    if draggedKey == item.song.identityKey {
++                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
++                                            .fill(Color.white.opacity(0.10))
++                                    }
+                                 }
++                                // 拖动中的那行跟随手指偏移，其余行随空位流动
++                                .offset(y: draggedKey == item.song.identityKey ? dragLift : 0)
++                                .zIndex(draggedKey == item.song.identityKey ? 1 : 0)
++                                .id(item.id)
+                             }
+-                            // 拖动中的那行跟随手指偏移，其余行随空位流动
+-                            .offset(y: draggedKey == item.song.identityKey ? dragLift : 0)
+-                            .zIndex(draggedKey == item.song.identityKey ? 1 : 0)
+                         }
+-                    }
+-                    .padding(.vertical, 2)
+-                }
+-                .coordinateSpace(name: "queueList")
+-                // 拖动排序时不裁剪被拖动行，保证它跟着手指走时不被切掉
+-                .scrollClipDisabledCompat()
+-                .mask(
+-                    LinearGradient(
+-                        colors: [.black, .black, .clear],
+-                        startPoint: .top,
+-                        endPoint: .bottom
++                        .padding(.vertical, 2)
++                    }
++                    .coordinateSpace(name: "queueList")
++                    // 打开待播列表时直接定位到当前正在播的那首歌
++                    .onAppear { scrollToCurrent(proxy: proxy, animated: false) }
++                    .onChange(of: player.currentIndex) { _ in scrollToCurrent(proxy: proxy, animated: true) }
++                    // 拖动排序时不裁剪被拖动行，保证它跟着手指走时不被切掉
++                    .scrollClipDisabledCompat()
++                    .mask(
++                        LinearGradient(
++                            colors: [.black, .black, .clear],
++                            startPoint: .top,
++                            endPoint: .bottom
++                        )
+                     )
+-                )                .frame(maxHeight: .infinity)
++                    .frame(maxHeight: .infinity)
++                }
+             }
+         }
+         .padding(.top, 6)
++    }
++
++    /// 滚动到当前正在播的那首歌（打开队列时调用）
++    private func scrollToCurrent(proxy: ScrollViewProxy, animated: Bool) {
++        guard let current = player.queueRows.first(where: { $0.state == .current }) else { return }
++        // 稍等一帧，等 LazyVStack 完成布局再滚
++        DispatchQueue.main.async {
++            if animated {
++                withAnimation(.easeInOut(duration: 0.25)) {
++                    proxy.scrollTo(current.id, anchor: .center)
++                }
++            } else {
++                proxy.scrollTo(current.id, anchor: .center)
++            }
++        }
+     }
+ 
+     /// 连续拖动：手指每越过一行就把这首歌移到那一行，松手才结束
+@@ -1002,7 +1026,7 @@
          AnyGesture(
          DragGesture(minimumDistance: 4, coordinateSpace: .named("queueList"))
              .onChanged { value in
@@ -7909,7 +8258,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
                  if dragStartRow == nil {
                      dragStartRow = row
                      dragCurrentRow = row
-@@ -1015,7 +1017,7 @@
+@@ -1015,7 +1039,7 @@
                  // 降低灵敏度：只有拖过约 0.75 行才换位，避免手一抖就乱序
                  let steps = (value.translation.height / (Self.rowHeight * 0.75)).rounded(.towardZero)
                  let delta = Int(steps)
@@ -7918,7 +8267,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
                  guard target != dragCurrentRow else { return }
                  dragCurrentRow = target
                  moveDraggedSong(toRow: target)
-@@ -1032,17 +1034,13 @@
+@@ -1032,17 +1056,13 @@
          )
      }
  
@@ -7940,7 +8289,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
          withAnimation(.easeInOut(duration: 0.16)) {
              player.moveQueueItemToFinalIndex(from: from, to: finalIndex)
          }
-@@ -1050,9 +1048,9 @@
+@@ -1050,9 +1070,9 @@
  
      /// 在排序状态下向左滑可以移除歌曲
      private func deleteUpcomingRow(at offsets: IndexSet) {
@@ -7953,7 +8302,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
          }
      }
  
-@@ -1091,6 +1089,10 @@
+@@ -1091,6 +1111,10 @@
  
      let index: Int
      let song: Song
@@ -7964,7 +8313,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
      /// 正在被拖动（高亮三横杠）
      var isReordering: Bool = false
      /// 拖动排序手势：只挂在右侧三横杠上，避免整行滑动被吃掉
-@@ -1107,13 +1109,18 @@
+@@ -1107,13 +1131,18 @@
                      CoverImage(url: customCovers.url(for: song) ?? song.coverURL, size: 46, cornerRadius: 8)
  
                      VStack(alignment: .leading, spacing: 3) {
@@ -7988,7 +8337,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
                              .lineLimit(1)
                      }
  
-@@ -1121,7 +1128,7 @@
+@@ -1121,7 +1150,7 @@
  
                      Text(song.formattedDuration)
                          .font(SonicoveFont.appFont(11, .regular, .monospaced))
@@ -7997,7 +8346,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
                  }
                  .contentShape(Rectangle())
              }
-@@ -1140,6 +1147,7 @@
+@@ -1140,6 +1169,7 @@
              Button("从播放列表移除", role: .destructive) {
                  player.removeFromQueue(at: index)
              }
@@ -8005,7 +8354,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
          }
          .accessibilityLabel("\(song.name)，\(song.artists)")
      }
-@@ -1226,6 +1234,10 @@
+@@ -1226,6 +1256,10 @@
      let primary: Color
      let secondary: Color
      let lyricOffset: CGFloat
@@ -8016,7 +8365,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
      let onTapLine: (LyricLine) -> Void
  
      @State private var lyricCenters: [UUID: CGFloat] = [:]
-@@ -1278,7 +1290,7 @@
+@@ -1278,7 +1312,7 @@
              } else {
                  ScrollViewReader { proxy in
                      ScrollView(showsIndicators: false) {
@@ -8025,7 +8374,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
                              Color.clear.frame(height: max(88, viewportHeight * 0.30))
                              ForEach(lyrics) { line in
                                  lyricLine(line, isFocused: line.id == currentVisualLyricID, proxy: proxy)
-@@ -1344,47 +1356,44 @@
+@@ -1344,47 +1378,44 @@
          let isSelected = selectedLyricID == line.id || (isDraggingLyrics && isFocused)
          let visualFocus = isFocused || isSelected
          let isActive = line.id == currentPlaybackLyricID
@@ -8101,7 +8450,7 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
          .blur(radius: visualFocus ? 0 : 0.7)
          .onTapGesture {
              scheduleLyricSelection(line.id)
-@@ -1397,6 +1406,34 @@
+@@ -1397,6 +1428,34 @@
                  }
          )
          .animation(.spring(response: 0.28, dampingFraction: 0.88), value: visualFocus)
@@ -10057,8 +10406,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.31"
-+        CURRENT_PROJECT_VERSION: "31"
++        MARKETING_VERSION: "0.0.32"
++        CURRENT_PROJECT_VERSION: "32"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
