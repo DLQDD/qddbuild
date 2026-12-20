@@ -1552,7 +1552,40 @@ diff --git a/Sonicove/CodaLyricsColumn.swift b/Sonicove/CodaLyricsColumn.swift
 diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swift
 --- a/Sonicove/CodaNowPlayingView.swift
 +++ b/Sonicove/CodaNowPlayingView.swift
-@@ -143,7 +143,7 @@
+@@ -17,6 +17,9 @@
+     @EnvironmentObject private var clock: PlaybackClock
+     @ObservedObject private var localLibrary = LocalLibraryStore.shared
+     @ObservedObject private var customCovers = CustomSongCoverStore.shared
++    /// Apple Music 样式布局（播放器设置 → 自定义布局）：本页是 Apple Music 样式的真实播放页，
++    /// 之前完全没读这份数据，导致布局编辑器 X/Y/大小/旋转/透明度 调了不生效。
++    @ObservedObject private var appleLayout = AppleMusicLayoutStore.shared
+     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+ 
+     let song: Song?
+@@ -32,6 +35,7 @@
+     let onClose: () -> Void
+ 
+     @State private var coverImage: UIImage?
++    @AppStorage("sonicove.appleMusic.showLyricPreview") private var showLyricPreview = true
+     @State private var artworkColors = CodaArtworkColors.fallback
+     @State private var loadedCoverKey = ""
+     /// 歌词页控件是否自动收起（3 秒无操作）
+@@ -54,6 +58,14 @@
+ 
+     private var accent: Color {
+         Color(uiColor: artworkColors.primary).opacity(0.95)
++    }
++
++    private func layoutEntry(_ part: AppleMusicLayoutPart) -> PlayerLayoutEntry {
++        appleLayout.entry(for: part)
++    }
++
++    private func layoutTransform(_ part: AppleMusicLayoutPart) -> AppleMusicLayoutTransform {
++        AppleMusicLayoutTransform(entry: layoutEntry(part))
+     }
+ 
+     // MARK: 页面
+@@ -143,7 +155,7 @@
                  Text(player.isBuffering ? "加载中…" : (player.isPlaying ? "正在播放" : "已暂停"))
                      .font(.system(size: 12, weight: .semibold))
                      .foregroundStyle(.white.opacity(0.72))
@@ -1561,7 +1594,29 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
                      .font(.system(size: 10))
                      .foregroundStyle(.white.opacity(0.5))
                      .lineLimit(1)
-@@ -382,7 +382,7 @@
+@@ -190,10 +202,21 @@
+ 
+             artworkCard(side: coverSide, expanded: true)
+                 .matchedGeometryEffect(id: "artwork", in: artworkNamespace)
++                .modifier(layoutTransform(.cover))
+                 .padding(.bottom, 18)
+ 
+             trackInfoRow(width: controlsWidth)
++                .modifier(layoutTransform(.title))
+                 .padding(.bottom, 10)
++
++            if showLyricPreview && !lyrics.isEmpty {
++                CodaMiniLyricsPreview(lyrics: lyrics, clock: clock) {
++                    SonicoveHaptics.tap()
++                    showLyrics = true
++                }
++                .modifier(layoutTransform(.previewLyric))
++                .padding(.bottom, 8)
++            }
+ 
+             Spacer(minLength: 8)
+ 
+@@ -382,7 +405,7 @@
                      .font(.system(size: 19, weight: .semibold))
                      .foregroundStyle(.white)
                      .lineLimit(1)
@@ -1570,6 +1625,115 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
                      .font(.system(size: 16))
                      .foregroundStyle(.white.opacity(0.6))
                      .lineLimit(1)
+@@ -416,20 +439,23 @@
+                          tint: .white,
+                          showsRemaining: true)
+                 .frame(width: width)
++                .modifier(layoutTransform(.progress))
+ 
+             Color.clear.frame(height: metrics.progressGap)
+ 
+-            CodaTransportRow(width: width, height: metrics.transportHeight)
++            CodaTransportRow(width: width, height: metrics.transportHeight, layout: appleLayout)
+ 
+             Color.clear.frame(height: metrics.transportGap)
+ 
+             CodaVolumeRow(width: width)
+                 .frame(height: metrics.volumeHeight)
++                .modifier(layoutTransform(.volume))
+ 
+             Color.clear.frame(height: metrics.utilityGap)
+ 
+             utilityBar(width: width)
+                 .frame(height: metrics.utilityHeight)
++                .modifier(layoutTransform(.actions))
+         }
+         .frame(width: width)
+         .offset(y: collapsed && !reduceMotion ? 90 : 0)
+@@ -618,6 +644,7 @@
+ 
+ private struct CodaTransportRow: View {
+     @EnvironmentObject private var player: PlayerManager
++    @ObservedObject var layout: AppleMusicLayoutStore
+ 
+     let width: CGFloat
+     var height: CGFloat = 72
+@@ -636,6 +663,7 @@
+                 SonicoveHaptics.tap()
+                 player.previous()
+             }
++            .modifier(AppleMusicLayoutTransform(entry: layout.entry(for: .previous)))
+ 
+             Button {
+                 SonicoveHaptics.tap()
+@@ -657,11 +685,13 @@
+             }
+             .buttonStyle(CodaPressButtonStyle())
+             .accessibilityLabel(Text(player.isPlaying ? "暂停" : "播放"))
++            .modifier(AppleMusicLayoutTransform(entry: layout.entry(for: .play)))
+ 
+             transportButton(icon: "forward.fill", size: 26 * glyphScale, active: false) {
+                 SonicoveHaptics.tap()
+                 player.next()
+             }
++            .modifier(AppleMusicLayoutTransform(entry: layout.entry(for: .next)))
+             transportButton(icon: repeatIcon, size: 18 * glyphScale, active: repeatActive) {
+                 player.togglePlayMode()
+             }
+@@ -731,3 +761,53 @@
+         uiView.showsRouteButton = false
+     }
+ }
++
++/// Apple Music 样式曲目信息下方的 3 行预览歌词（受 sonicove.appleMusic.showLyricPreview 与
++/// AppleMusicLayoutPart.previewLyric 布局变换控制）。
++private struct CodaMiniLyricsPreview: View {
++    let lyrics: [LyricLine]
++    let clock: PlaybackClock
++    let action: () -> Void
++    @EnvironmentObject private var player: PlayerManager
++
++    var body: some View {
++        Button(action: action) {
++            TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !player.isPlaying)) { _ in
++                let lines = currentLines()
++                VStack(spacing: 6) {
++                    if let lines {
++                        Text(lines.previous?.text ?? " ")
++                            .font(.system(size: 13))
++                            .foregroundStyle(.white.opacity(0.38))
++                            .lineLimit(1)
++                            .minimumScaleFactor(0.72)
++                        Text(lines.current?.text ?? " ")
++                            .font(.system(size: 15, weight: .semibold))
++                            .foregroundStyle(.white.opacity(0.92))
++                            .lineLimit(1)
++                            .minimumScaleFactor(0.72)
++                        Text(lines.next?.text ?? " ")
++                            .font(.system(size: 13))
++                            .foregroundStyle(.white.opacity(0.38))
++                            .lineLimit(1)
++                            .minimumScaleFactor(0.72)
++                    }
++                }
++                .frame(maxWidth: .infinity)
++            }
++            .contentShape(Rectangle())
++        }
++        .buttonStyle(.plain)
++    }
++
++    private func currentLines() -> (previous: LyricLine?, current: LyricLine?, next: LyricLine?)? {
++        guard !lyrics.isEmpty else { return nil }
++        let time = LyricTiming.effectiveProgress(clock.progress)
++        let index = lyrics.lastIndex(where: { $0.time <= time }) ?? 0
++        return (
++            index > 0 ? lyrics[index - 1] : nil,
++            lyrics[index],
++            index + 1 < lyrics.count ? lyrics[index + 1] : nil
++        )
++    }
++}
 diff --git a/Sonicove/Components.swift b/Sonicove/Components.swift
 --- a/Sonicove/Components.swift
 +++ b/Sonicove/Components.swift
@@ -4520,6 +4684,15 @@ diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenc
 diff --git a/Sonicove/PlayerLayout.swift b/Sonicove/PlayerLayout.swift
 --- a/Sonicove/PlayerLayout.swift
 +++ b/Sonicove/PlayerLayout.swift
+@@ -32,7 +32,7 @@
+         [
+             .topBack, .topTitle, .topFavorite, .cover, .title, .previewLyric,
+             .progress, .controls, .loop, .previous, .playPause, .next, .queue,
+-            .lyric, .grabber,
++            .lyric,
+         ]
+     }
+ 
 @@ -261,6 +261,11 @@
              migrated[lyricKey] = defaultEntry(for: .vinylLyricsText)
              save(migrated)
@@ -6199,7 +6372,47 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          .padding(.horizontal, 40)
          .contentShape(Rectangle())
          .onTapGesture { toggleLyrics() }
-@@ -5173,8 +5186,16 @@
+@@ -4411,6 +4424,11 @@
+                     return vinylLayoutData[layoutPart.rawValue]
+                         ?? VinylPlayerLayoutStore.defaultEntry(for: layoutPart)
+                 case .classic:
++                    // 「歌词」部件在经典样式里由 LyricsSection 的独立偏移（lyricOffsetX/lyricAnchorY/lyricScale）驱动，
++                    // 不走 layoutData——之前的统一编辑器把值写进 layoutData["歌词"] 没人读，滑块不动。
++                    if layoutPart == .lyric {
++                        return PlayerLayoutEntry(x: CGFloat(lyricOffsetX), y: CGFloat(lyricAnchorY), scale: CGFloat(lyricScale))
++                    }
+                     return layoutData[layoutPart.rawValue]
+                         ?? PlayerLayoutStore.defaultEntry(for: layoutPart)
+                 }
+@@ -4428,6 +4446,12 @@
+                 case .vinyl, .record:
+                     vinylLayoutData[layoutPart.rawValue] = value
+                 case .classic:
++                    if layoutPart == .lyric {
++                        lyricOffsetX = Double(value.x)
++                        lyricAnchorY = Double(value.y)
++                        lyricScale = Double(value.scale)
++                        return
++                    }
+                     layoutData[layoutPart.rawValue] = value
+                 }
+             }
+@@ -4437,12 +4461,14 @@
+     private var unifiedLayoutXRange: ClosedRange<CGFloat> {
+         if layoutEditorUsesIPadLandscape && UIDevice.current.userInterfaceIdiom == .pad { return -300...300 }
+         if layoutEditorStyle == .appleMusic { return -240...240 }
++        if layoutEditorStyle == .classic && layoutPart == .lyric { return -80...80 }
+         return layoutXRange
+     }
+ 
+     private var unifiedLayoutYRange: ClosedRange<CGFloat> {
+         if layoutEditorUsesIPadLandscape && UIDevice.current.userInterfaceIdiom == .pad { return -240...240 }
+         if layoutEditorStyle == .appleMusic { return -300...300 }
++        if layoutEditorStyle == .classic && layoutPart == .lyric { return -80...80 }
+         return layoutYRange
+     }
+ 
+@@ -5173,8 +5199,16 @@
              cacheKey = "qq:\(song.qqMid ?? song.identityKey)"
          } else if song.source == .kuwo || song.source == .migu {
              cacheKey = "\(song.source.rawValue):\(song.id)"
@@ -6216,7 +6429,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          }
          if let cached = LyricsCache.shared.value(for: cacheKey) {
              apply(LyricParser.parse(
-@@ -5202,6 +5223,12 @@
+@@ -5202,6 +5236,12 @@
              if let lrc = try? await AdditionalCatalogSearchAPI.lyric(for: song), !lrc.isEmpty {
                  apply(LyricParser.parse(lrc))
                  LyricsCache.shared.save(lyric: lrc, translation: nil, for: cacheKey)
@@ -6229,7 +6442,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
              }
          } else {
              if let (lrc, tlyric, yrc) = try? await NetEaseAPI.shared.lyricWithTranslation(id: song.id) {
-@@ -5608,6 +5635,8 @@
+@@ -5608,6 +5648,8 @@
      var tiltY: CGFloat = 0
      /// 歌词进度偏移（秒）：正数提前、负数延后
      var lyricOffset: CGFloat = 0
@@ -6238,7 +6451,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
      let onTapLine: (LyricLine) -> Void
  
      /// 长按歌词进入多选复制模式（可多选 / 全选复制）
-@@ -5842,10 +5871,11 @@
+@@ -5842,10 +5884,11 @@
                      radius: isCurrent ? glowRadius : 0
                  )
                  .blur(radius: blurRadius)
@@ -6253,6 +6466,27 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
              if let translationText, !translationText.isEmpty {
                  Text(translationText)
                      .font(SonicoveFont.appFont(size * 0.68, .regular))
+@@ -6676,12 +6719,19 @@
+     private var layoutCard: some View {
+         settingCard("自定义布局") {
+             Button {
+-                layoutMode = true
+                 SonicoveHaptics.select()
++                // 先关设置 sheet，等 sheet 完全收起后再弹布局编辑器 fullScreenCover；
++                // 否则两个模态同时切换时 fullScreenCover 会被系统丢弃（点了没反应）。
+                 if let onDismiss {
+                     onDismiss()
++                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
++                        layoutMode = true
++                    }
+                 } else {
+                     dismiss()
++                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
++                        layoutMode = true
++                    }
+                 }
+             } label: {
+                 HStack(spacing: 8) {
 diff --git a/Sonicove/PlaylistSquareView.swift b/Sonicove/PlaylistSquareView.swift
 --- a/Sonicove/PlaylistSquareView.swift
 +++ b/Sonicove/PlaylistSquareView.swift
@@ -7512,7 +7746,15 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
          .sheet(isPresented: $showCustomCoverPicker) {
              CustomSongCoverPicker(
                  onPick: { url in
-@@ -267,10 +271,14 @@
+@@ -101,6 +105,7 @@
+             recordHeader
+                 .padding(.horizontal, 20)
+                 .padding(.top, 12)
++                .modifier(recordLayout(.vinylLyricsHeader))
+                 .zIndex(10)
+         }
+     }
+@@ -267,10 +272,14 @@
                  .font(SonicoveFont.appFont(11))
                  .foregroundStyle(.white.opacity(0.5))
              HStack(spacing: 8) {
@@ -7529,7 +7771,7 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
              }
          }
          .frame(maxWidth: 400)
-@@ -286,6 +294,13 @@
+@@ -286,6 +295,13 @@
                  .background(.white.opacity(0.12), in: Capsule())
          }
          .buttonStyle(RecordModePressButtonStyle())
@@ -7543,7 +7785,45 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
      }
  
      private var sourceName: String {
-@@ -424,7 +439,9 @@
+@@ -306,12 +322,16 @@
+                 player.togglePlayMode()
+             }
+             .frame(maxWidth: .infinity)
++            .modifier(recordLayout(.loop))
+             circleButton(icon: "backward.fill", size: 16) { player.previous() }
+                 .frame(maxWidth: .infinity)
++                .modifier(recordLayout(.previous))
+             playPauseButton
+                 .frame(maxWidth: .infinity)
++                .modifier(recordLayout(.playPause))
+             circleButton(icon: "forward.fill", size: 16) { player.next() }
+                 .frame(maxWidth: .infinity)
++                .modifier(recordLayout(.next))
+             Button {
+                 withAnimation(.easeInOut(duration: 0.22)) {
+                     showQueue.toggle()
+@@ -328,16 +348,20 @@
+             }
+             .buttonStyle(RecordModePressButtonStyle())
+                 .frame(maxWidth: .infinity)
++                .modifier(recordLayout(.queue))
+         }
+     }
+ 
+     private var transportControls: some View {
+         HStack(spacing: 0) {
+             transportButton(icon: "backward.fill", size: 25) { player.previous() }
++                .modifier(recordLayout(.previous))
+             transportButton(icon: player.isPlaying ? "pause.fill" : "play.fill", size: 36) {
+                 player.togglePlayPause()
+             }
++            .modifier(recordLayout(.playPause))
+             transportButton(icon: "forward.fill", size: 25) { player.next() }
++                .modifier(recordLayout(.next))
+         }
+         .foregroundStyle(.white)
+     }
+@@ -424,7 +448,9 @@
              lyrics: lyrics,
              primary: .white,
              secondary: .white.opacity(0.58),
@@ -9609,8 +9889,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.29"
-+        CURRENT_PROJECT_VERSION: "29"
++        MARKETING_VERSION: "0.0.30"
++        CURRENT_PROJECT_VERSION: "30"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
