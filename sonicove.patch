@@ -684,45 +684,121 @@ new file mode 100644
 diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 --- a/Sonicove/CarPlaySupport.swift
 +++ b/Sonicove/CarPlaySupport.swift
-@@ -8,6 +8,8 @@
+@@ -2,12 +2,31 @@
+ import Combine
+ import Foundation
+ import UIKit
++
++/// CarPlay 场景排查日志：写到 App 的 Documents/carplay-debug.log（手机「文件」App → 我的 iPhone → 音乐 里能直接看到）
++func sonicoveCarPlayLog(_ message: String) {
++    let stamp = ISO8601DateFormatter().string(from: Date())
++    let line = "[\(stamp)] \(message)\n"
++    NSLog("[SonicoveCarPlay] %@", message)
++    guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
++    let url = dir.appendingPathComponent("carplay-debug.log")
++    if let handle = try? FileHandle(forWritingTo: url) {
++        defer { try? handle.close() }
++        _ = try? handle.seekToEnd()
++        try? handle.write(contentsOf: Data(line.utf8))
++    } else {
++        try? line.write(to: url, atomically: true, encoding: .utf8)
++    }
++}
+ 
+ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
+     func templateApplicationScene(
          _ scene: CPTemplateApplicationScene,
          didConnect interfaceController: CPInterfaceController
      ) {
 +        // 手机主界面可能还没出现（CarPlay 直接拉起的场景），先绑定共享播放器
++        sonicoveCarPlayLog("templateApplicationScene didConnect called")
 +        SonicoveCarPlayCoordinator.shared.configure(player: PlayerManager.shared)
          SonicoveCarPlayCoordinator.shared.didConnect(interfaceController: interfaceController)
      }
  
-@@ -29,6 +31,7 @@
+@@ -15,6 +34,7 @@
+         _ scene: CPTemplateApplicationScene,
+         didDisconnect interfaceController: CPInterfaceController
+     ) {
++        sonicoveCarPlayLog("templateApplicationScene didDisconnect called")
+         SonicoveCarPlayCoordinator.shared.didDisconnect()
+     }
+ }
+@@ -29,6 +49,11 @@
      private var refreshScheduled = false
      private var contentTask: Task<Void, Never>?
      private var contentGeneration = 0
 +    private var nowPlayingButtonMode: PlayMode?
++    /// 根列表内容：播放器部分 / 网络推荐部分，两侧独立更新，互不覆盖
++    private var playerSections: [CPListSection] = []
++    private var remoteSections: [CPListSection] = []
++    private var lastRootLogSignature = ""
  
      private var recommendTemplate: CPListTemplate?
      private var curatedTemplate: CPListTemplate?
-@@ -79,6 +82,12 @@
-         curatedTemplate = curated
+@@ -59,7 +84,7 @@
+     func didConnect(interfaceController: CPInterfaceController) {
+         self.interfaceController = interfaceController
+ 
+-        let recommend = CPListTemplate(title: "推荐", sections: [])
++        let recommend = CPListTemplate(title: "音乐", sections: [])
+         recommend.tabImage = UIImage(systemName: "house")
+         recommend.emptyViewTitleVariants = ["暂无推荐内容"]
+ 
+@@ -80,8 +105,17 @@
          roamingTemplate = roaming
          libraryTemplate = library
-+
-+        // 先把占位内容写进去，避免连上后空白一片
+ 
+-        let root = CPTabBarTemplate(templates: [recommend, curated, roaming, library])
+-        interfaceController.setRootTemplate(root, animated: true, completion: nil)
++        // 根模板用单个 CPListTemplate（音频类 CarPlay App 必定允许）；
++        // 之前用 CPTabBarTemplate，在只有 carplay-audio（越狱注入）的场景下车机整屏黑。
 +        recommend.updateSections([CPListSection(items: [CPListItem(text: "正在加载推荐…", detailText: nil)])])
 +        curated.updateSections([CPListSection(items: [CPListItem(text: "正在加载精选…", detailText: nil)])])
 +        roaming.updateSections([CPListSection(items: [CPListItem(text: "正在加载漫游…", detailText: nil)])])
 +        library.updateSections([CPListSection(items: [CPListItem(text: "正在加载播放记录…", detailText: nil)])])
- 
-         let root = CPTabBarTemplate(templates: [recommend, curated, roaming, library])
-         interfaceController.setRootTemplate(root, animated: true, completion: nil)
-@@ -95,6 +104,7 @@
++
++        interfaceController.setRootTemplate(recommend, animated: true) { success, error in
++            sonicoveCarPlayLog("setRootTemplate(root list) success=\(success) error=\(String(describing: error))")
++        }
++        sonicoveCarPlayLog("didConnect root=list playerBound=\(player != nil) currentSong=\(player?.currentSong?.name ?? "-") queue=\(player?.queue.count ?? 0)")
+         reloadRemoteContent()
+         scheduleRefresh()
+     }
+@@ -95,6 +129,10 @@
          curatedTemplate = nil
          roamingTemplate = nil
          libraryTemplate = nil
 +        nowPlayingButtonMode = nil
++        playerSections = []
++        remoteSections = []
++        lastRootLogSignature = ""
      }
  
      private func scheduleRefresh() {
-@@ -146,10 +156,40 @@
+@@ -112,6 +150,21 @@
+         refreshRecommend()
+         refreshLibrary()
+         refreshNowPlaying()
++    }
++
++    /// 根列表（单个 CPListTemplate）内容 = 播放器相关 + 网络推荐。
++    private func applyRootSections() {
++        guard let recommendTemplate else { return }
++        var sections = playerSections + remoteSections
++        if sections.isEmpty {
++            sections = [CPListSection(items: [CPListItem(text: "正在加载…", detailText: "请稍候")])]
++        }
++        recommendTemplate.updateSections(sections)
++        let signature = "\(playerSections.count)/\(remoteSections.count)/\(sections.count)"
++        if signature != lastRootLogSignature {
++            lastRootLogSignature = signature
++            sonicoveCarPlayLog("root list updated: player=\(playerSections.count) remote=\(remoteSections.count) total=\(sections.count)")
++        }
+     }
+ 
+     private func reloadRemoteContent() {
+@@ -146,14 +199,44 @@
      }
  
      private func refreshNowPlaying() {
@@ -764,7 +840,43 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func refreshRecommend() {
-@@ -207,7 +247,7 @@
+-        guard let recommendTemplate, let player else { return }
++        guard let player else { return }
+         var sections: [CPListSection] = []
+ 
+         if let currentSong = player.currentSong {
+@@ -190,7 +273,29 @@
+         }
+ 
+         sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
+-        recommendTemplate.updateSections(sections)
++
++        let curatedItem = CPListItem(text: "精选歌单", detailText: "高品质推荐")
++        curatedItem.setImage(UIImage(systemName: "sparkles"))
++        curatedItem.accessoryType = .disclosureIndicator
++        curatedItem.handler = { [weak self] _, completion in
++            if let self, let template = self.curatedTemplate {
++                self.interfaceController?.pushTemplate(template, animated: true, completion: nil)
++            }
++            completion()
++        }
++        let roamingItem = CPListItem(text: "私人漫游", detailText: "随心播放")
++        roamingItem.setImage(UIImage(systemName: "shuffle"))
++        roamingItem.accessoryType = .disclosureIndicator
++        roamingItem.handler = { [weak self] _, completion in
++            if let self, let template = self.roamingTemplate {
++                self.interfaceController?.pushTemplate(template, animated: true, completion: nil)
++            }
++            completion()
++        }
++        sections.append(CPListSection(items: [curatedItem, roamingItem], header: "歌单", sectionIndexTitle: nil))
++
++        playerSections = sections
++        applyRootSections()
+     }
+ 
+     private func updateRecommend(playlists: [Playlist], daily: [Song], topLists: [TopList]) {
+@@ -207,7 +312,7 @@
                  self?.pushTrackList(title: "每日推荐", tracks: daily)
                  completion()
              }
@@ -773,7 +885,26 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          }
  
          if !playlists.isEmpty {
-@@ -304,7 +344,7 @@
+@@ -230,14 +335,11 @@
+         }
+ 
+         if sections.isEmpty {
+-            recommendTemplate.updateSections([
+-                CPListSection(items: [
+-                    CPListItem(text: "暂无推荐内容", detailText: "请稍后重试")
+-                ])
+-            ])
++            remoteSections = []
+         } else {
+-            recommendTemplate.updateSections(sections)
+-        }
++            remoteSections = sections
++        }
++        applyRootSections()
+     }
+ 
+     private func updateCurated(playlists: [Playlist]) {
+@@ -304,7 +406,7 @@
  
          if sections.isEmpty {
              sections.append(CPListSection(items: [
@@ -782,7 +913,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              ]))
          }
          libraryTemplate.updateSections(sections)
-@@ -312,7 +352,7 @@
+@@ -312,7 +414,7 @@
  
      private func makePlaylistItem(_ playlist: Playlist) -> CPListItem {
          let detail = playlist.playCount > 0
@@ -10662,8 +10793,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.38"
-+        CURRENT_PROJECT_VERSION: "38"
++        MARKETING_VERSION: "0.0.39"
++        CURRENT_PROJECT_VERSION: "39"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
