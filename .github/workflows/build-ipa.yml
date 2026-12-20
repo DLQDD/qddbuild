@@ -91,14 +91,57 @@ jobs:
           unzip -l Sonicove-unsigned.ipa | head -30
           ls -la Sonicove-unsigned.ipa
 
+      - name: Package CarPlay (jailbreak, entitled) IPA
+        if: success()
+        run: |
+          cd src
+          rm -rf CarPlayPayload
+          mkdir -p CarPlayPayload
+          cp -R build/Build/Products/Release-iphoneos/Sonicove.app CarPlayPayload/
+          cat > carplay.entitlements <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.developer.carplay-audio</key>
+            <true/>
+            <key>get-task-allow</key>
+            <true/>
+            <key>platform-application</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+          APP=CarPlayPayload/Sonicove.app
+          if [ -d "$APP/Frameworks" ]; then
+            for f in "$APP"/Frameworks/*; do
+              codesign --force --sign - "$f" || true
+            done
+          fi
+          if [ -d "$APP/PlugIns" ]; then
+            for f in "$APP"/PlugIns/*; do
+              if [ -d "$f" ]; then
+                codesign --force --sign - "$f" || true
+              fi
+            done
+          fi
+          codesign --force --sign - --entitlements carplay.entitlements "$APP"
+          echo "=== entitlements embedded ==="
+          codesign -d --entitlements :- "$APP" || true
+          rm -f Sonicove-carplay.ipa
+          zip -qry Sonicove-carplay.ipa CarPlayPayload
+          ls -la Sonicove-carplay.ipa
+
       - name: Commit IPA
         if: success()
         run: |
           mkdir -p ci-builds
           cp src/Sonicove-unsigned.ipa ci-builds/Sonicove-unsigned.ipa
+          cp src/Sonicove-carplay.ipa ci-builds/Sonicove-carplay.ipa
           git config user.name "gh-bot"
           git config user.email "gh-bot@users.noreply.github.com"
           git add -f ci-builds/Sonicove-unsigned.ipa
+          git add -f ci-builds/Sonicove-carplay.ipa
           git commit -m "ci: build ipa [skip ci]" || true
           git push || true
 
