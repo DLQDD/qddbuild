@@ -1634,7 +1634,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
              Color.clear.frame(height: metrics.progressGap)
  
 -            CodaTransportRow(width: width, height: metrics.transportHeight)
-+            CodaTransportRow(width: width, height: metrics.transportHeight, layout: appleLayout)
++            CodaTransportRow(layout: appleLayout, width: width, height: metrics.transportHeight)
  
              Color.clear.frame(height: metrics.transportGap)
  
