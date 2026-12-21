@@ -684,7 +684,7 @@ new file mode 100644
 diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 --- a/Sonicove/CarPlaySupport.swift
 +++ b/Sonicove/CarPlaySupport.swift
-@@ -1,20 +1,319 @@
+@@ -1,20 +1,513 @@
  import CarPlay
  import Combine
 +import Darwin
@@ -707,6 +707,199 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        try? handle.write(contentsOf: Data(line.utf8))
 +    } else {
 +        try? line.write(to: url, atomically: true, encoding: .utf8)
++    }
++}
++
++// MARK: - 红心按钮（已收藏变红）
++
++/// CarPlay 会把 CPNowPlayingImageButton 的图强制转成模板渲染（只留 alpha、颜色只剩系统白），
++/// 所以直接在模型层改颜色没任何用；只能等它建成视图（CPUIMediaButton）后再把图换烘好的红色 heart.fill。
++/// 传过去的方式：给「已收藏」的按钮设一个特殊 identifier，钩子看到它才换图。
++let sonicoveLikedHeartIdentifier = "sonicove.heart.liked"
++let sonicoveUnlikedHeartIdentifier = "sonicove.heart.unliked"
++private var sonicoveRedHeartCache: UIImage?
++
++/// 烘一张红色实心心形（alwaysOriginal，不会被系统模板染色）
++func sonicoveCarPlayRedHeartImage() -> UIImage {
++    if let cached = sonicoveRedHeartCache { return cached }
++    let config = UIImage.SymbolConfiguration(pointSize: 72, weight: .semibold)
++    guard let cg = UIImage(systemName: "heart.fill", withConfiguration: config)?
++        .withTintColor(.systemRed, renderingMode: .alwaysOriginal).cgImage else { return UIImage() }
++    let trimmed = sonicoveTrimTransparent(cg) ?? cg
++    let side: CGFloat = 60
++    let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
++    let image = renderer.image { _ in
++        let ink = UIImage(cgImage: trimmed)
++        let w0 = max(1, ink.size.width), h0 = max(1, ink.size.height)
++        let scale = min(side / w0, side / h0)
++        let w = w0 * scale, h = h0 * scale
++        ink.draw(in: CGRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
++    }.withRenderingMode(.alwaysOriginal)
++    sonicoveRedHeartCache = image
++    return image
++}
++
++/// 裁掉图片四周全透明像素（返回墨迹包围盒）
++func sonicoveTrimTransparent(_ cg: CGImage) -> CGImage? {
++    let w = cg.width, h = cg.height
++    guard w > 0, h > 0, let data = cg.dataProvider?.data, let ptr = CFDataGetBytePtr(data) else { return nil }
++    let bpr = cg.bytesPerRow
++    let bpp = cg.bitsPerPixel / 8
++    let info = cg.alphaInfo
++    let alphaFirst = (info == .premultipliedFirst || info == .first || info == .noneSkipFirst)
++    let alphaLast = (info == .premultipliedLast || info == .last || info == .noneSkipLast)
++    guard bpp >= 2, alphaFirst || alphaLast else { return nil }
++    let alphaIndex = alphaFirst ? 0 : bpp - 1
++    var minX = w, maxX = -1, minY = h, maxY = -1
++    for y in 0..<h {
++        let row = y * bpr
++        for x in 0..<w where ptr[row + x * bpp + alphaIndex] > 12 {
++            if x < minX { minX = x }
++            if x > maxX { maxX = x }
++            if y < minY { minY = y }
++            if y > maxY { maxY = y }
++        }
++    }
++    guard maxX >= minX, maxY >= minY else { return nil }
++    return cg.cropping(to: CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1))
++}
++
++/// 给按钮设 identifier（iOS 17 上不一定有这个方法，没有就跳过）
++func sonicoveTagNowPlayingButton(_ button: CPNowPlayingImageButton, _ identifier: String) {
++    let sel = NSSelectorFromString("setIdentifier:")
++    guard button.responds(to: sel) else { return }
++    button.perform(sel, with: identifier)
++}
++
++private var sonicoveMediaButtonHookInstalled = false
++
++/// 钩住 CPUIMediaButton：看到红心标记就把按钮图换成烘好的红心（alwaysOriginal，红得住）
++func sonicoveInstallCarPlayMediaButtonHooks() {
++    guard !sonicoveMediaButtonHookInstalled else { return }
++    sonicoveMediaButtonHookInstalled = true
++    guard let cls = NSClassFromString("CPUIMediaButton") else {
++        sonicoveCarPlayLog("hook: CPUIMediaButton not found")
++        return
++    }
++    let setSel = NSSelectorFromString("setIdentifier:")
++    if let m = class_getInstanceMethod(cls, setSel) {
++        typealias SetIdFn = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
++        let orig = unsafeBitCast(method_getImplementation(m), to: SetIdFn.self)
++        let block: @convention(block) (AnyObject, AnyObject?) -> Void = { obj, ident in
++            orig(obj, setSel, ident)
++            sonicoveApplyRedHeartIfNeeded(obj)
++        }
++        method_setImplementation(m, imp_implementationWithBlock(block))
++        sonicoveCarPlayLog("hook: CPUIMediaButton setIdentifier: installed")
++    }
++    let layoutSel = NSSelectorFromString("layoutSubviews")
++    if let m = class_getInstanceMethod(cls, layoutSel) {
++        typealias LayoutFn = @convention(c) (AnyObject, Selector) -> Void
++        let orig = unsafeBitCast(method_getImplementation(m), to: LayoutFn.self)
++        let block: @convention(block) (AnyObject) -> Void = { obj in
++            orig(obj, layoutSel)
++            sonicoveApplyRedHeartIfNeeded(obj)
++        }
++        method_setImplementation(m, imp_implementationWithBlock(block))
++        sonicoveCarPlayLog("hook: CPUIMediaButton layoutSubviews installed")
++    }
++}
++
++private var sonicoveRedHeartAttemptKey: UInt8 = 0
++
++private func sonicoveApplyRedHeartIfNeeded(_ obj: AnyObject) {
++    guard let button = obj as? UIButton else { return }
++    let idSel = NSSelectorFromString("identifier")
++    guard obj.responds(to: idSel), let raw = obj.perform(idSel)?.takeUnretainedValue() as? String,
++          raw == sonicoveLikedHeartIdentifier else { return }
++    // 已经是 alwaysOriginal 的红心就不用再改（避免 layoutSubviews ↔ setImage 死循环）
++    if button.image(for: .normal)?.renderingMode == .alwaysOriginal { return }
++    // 同一个按钮最多换 5 次，防止主机在 layout 里反复改图导致循环
++    let attempts = (objc_getAssociatedObject(button, &sonicoveRedHeartAttemptKey) as? Int) ?? 0
++    guard attempts < 5 else { return }
++    objc_setAssociatedObject(button, &sonicoveRedHeartAttemptKey, attempts + 1, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
++    let red = sonicoveCarPlayRedHeartImage()
++    guard red.size.width > 0 else { return }
++    button.setImage(red, for: .normal)
++    button.setImage(red, for: .highlighted)
++    button.setImage(red, for: .selected)
++    sonicoveCarPlayLog("applied red heart to media button attempt=\(attempts + 1)")
++}
++
++// MARK: - 根标题居中（把导航项换成居中 titleView）
++
++/// 收集车机窗口：优先 CPTemplateApplicationScene 的窗口（含私有接口），再兜底应用所有场景
++func sonicoveCarPlayWindows(scene: UIScene?) -> [UIWindow] {
++    var out: [UIWindow] = []
++    if let scene {
++        if let ws = scene as? UIWindowScene {
++            for w in ws.windows where !out.contains(where: { $0 === w }) { out.append(w) }
++        }
++        let sel = NSSelectorFromString("_allWindowsIncludingInternalWindows:onlyVisibleWindows:")
++        if scene.responds(to: sel), let m = class_getInstanceMethod(type(of: scene), sel) {
++            typealias Fn = @convention(c) (AnyObject, Selector, Bool, Bool) -> Unmanaged<NSArray>?
++            let fn = unsafeBitCast(method_getImplementation(m), to: Fn.self)
++            if let arr = fn(scene, sel, true, true)?.takeUnretainedValue() as? [UIWindow] {
++                for w in arr where !out.contains(where: { $0 === w }) { out.append(w) }
++            }
++        }
++    }
++    for s in UIApplication.shared.connectedScenes {
++        if let ws = s as? UIWindowScene {
++            for w in ws.windows where !out.contains(where: { $0 === w }) { out.append(w) }
++        }
++    }
++    return out
++}
++
++private func sonicoveFindNavigationBars(in view: UIView, into bars: inout [UINavigationBar]) {
++    if let bar = view as? UINavigationBar { bars.append(bar) }
++    for sub in view.subviews { sonicoveFindNavigationBars(in: sub, into: &bars) }
++}
++
++private func sonicoveFindLabel(in view: UIView) -> UILabel? {
++    if let label = view as? UILabel, !(label.text ?? "").isEmpty { return label }
++    for sub in view.subviews {
++        if let found = sonicoveFindLabel(in: sub) { return found }
++    }
++    return nil
++}
++
++/// 把车机根列表导航栏的标题改成居中：给顶部 VC 设 navigationItem.titleView（导航栏会把 titleView 居中）
++/// 并关掉左对齐大标题（largeTitleDisplayMode = .never）。
++func sonicoveCenterRootTitle(scene: UIScene?) {
++    let windows = sonicoveCarPlayWindows(scene: scene)
++    var bars: [UINavigationBar] = []
++    for w in windows { sonicoveFindNavigationBars(in: w, into: &bars) }
++    sonicoveCarPlayLog("centerTitle: windows=\(windows.count) bars=\(bars.count)")
++    for bar in bars {
++        var responder: UIResponder? = bar
++        var nav: UINavigationController?
++        while let r = responder {
++            if let n = r as? UINavigationController { nav = n; break }
++            if let vc = r as? UIViewController, let n = vc.navigationController { nav = n; break }
++            responder = r.next
++        }
++        guard let top = nav?.topViewController else {
++            sonicoveCarPlayLog("centerTitle: no nav controller via responder chain")
++            continue
++        }
++        if top.navigationItem.titleView != nil {
++            sonicoveCarPlayLog("centerTitle: already set on \(type(of: top))")
++            continue
++        }
++        let existing = sonicoveFindLabel(in: bar)
++        let font = existing?.font ?? UIFont.systemFont(ofSize: 42, weight: .bold)
++        let color = existing?.textColor ?? .label
++        let label = UILabel()
++        label.text = "音乐"
++        label.font = font
++        label.textColor = color
++        label.textAlignment = .center
++        label.frame = CGRect(x: 0, y: 0, width: 260, height: 44)
++        top.navigationItem.titleView = label
++        top.navigationItem.largeTitleDisplayMode = .never
++        sonicoveCarPlayLog("centerTitle: titleView set on \(type(of: top)) font=\(Int(font.pointSize))")
 +    }
 +}
 +
@@ -932,6 +1125,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +func sonicoveInstallCarPlayHooks() {
 +    guard !sonicoveCarPlayHookInstalled else { return }
 +    sonicoveCarPlayHookInstalled = true
++    sonicoveInstallCarPlayMediaButtonHooks()
 +    let cls: AnyClass = CPInterfaceController.self
 +    let sel = NSSelectorFromString("clientPushedIllegalTemplateOfClass:")
 +    guard let m = class_getInstanceMethod(cls, sel) else {
@@ -1004,7 +1198,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          SonicoveCarPlayCoordinator.shared.didDisconnect()
      }
  }
-@@ -25,10 +324,121 @@
+@@ -25,10 +518,117 @@
  
      private weak var player: PlayerManager?
      private weak var interfaceController: CPInterfaceController?
@@ -1103,14 +1297,10 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    /// 用全角空格（U+3000，1 个字符 = 1 个字宽）在标题前垫出左边距，把两个字推到屏幕正中。
 +    /// 字号/左边距按车机截图量得（1278pt 宽屏：字宽 ≈ 42pt，标题左边距 ≈ 90pt）。
 +    private func centeredRootTitle() -> String {
-+        let width = carScreenWidth
-+        let font: CGFloat = 42
-+        let title = "音乐"
-+        let leading = width * 0.0704
-+        // 标题占 2 个字宽，其中心 = leading + (pad + 1) * font → 令其等于 width / 2
-+        let pad = max(0, Int((width / 2 - leading) / font - 1 + 0.5))
-+        sonicoveCarPlayLog("rootTitle: carWidth=\(Int(width)) pad=\(pad) font=\(Int(font)) leading=\(Int(leading))")
-+        return String(repeating: "\u{3000}", count: pad) + title
++        // 标题居中改由导航项 titleView 实现（sonicoveCenterRootTitle），这里返回干净的「音乐」
++        _ = carScreenWidth
++        sonicoveCarPlayLog("rootTitle: plain 音乐, centering via titleView")
++        return "音乐"
 +    }
 +
 +    /// 车机端换平台：记住选择 → 重建根列表（平台选项高亮）→ 按新平台重新拉内容
@@ -1126,7 +1316,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
      private var recommendTemplate: CPListTemplate?
      private var curatedTemplate: CPListTemplate?
-@@ -37,6 +447,7 @@
+@@ -37,6 +637,7 @@
  
      private override init() {
          super.init()
@@ -1134,7 +1324,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      func configure(player: PlayerManager) {
-@@ -57,9 +468,12 @@
+@@ -57,9 +658,12 @@
      }
  
      func didConnect(interfaceController: CPInterfaceController) {
@@ -1149,7 +1339,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          recommend.tabImage = UIImage(systemName: "house")
          recommend.emptyViewTitleVariants = ["暂无推荐内容"]
  
-@@ -80,8 +494,36 @@
+@@ -80,8 +684,43 @@
          roamingTemplate = roaming
          libraryTemplate = library
  
@@ -1171,6 +1361,13 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            self?.rootCompletionFired = true
 +            sonicoveCarPlayLog("setRootTemplate completion success=\(success) error=\(String(describing: error))")
 +        }
++        // 根标题居中：导航栏默认左对齐大标题，等界面成形后把导航项换成居中 titleView（多试几次）
++        for delay in [0.6, 1.6, 3.0, 5.0] {
++            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
++                guard let self else { return }
++                sonicoveCenterRootTitle(scene: self.carScene)
++            }
++        }
 +        sonicoveCarPlayLog("after setRootTemplate: rootTemplate=\(type(of: interfaceController.rootTemplate)) templates=\(interfaceController.templates.count)")
 +        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
 +            guard let self, let controller = self.interfaceController else { return }
@@ -1188,7 +1385,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          reloadRemoteContent()
          scheduleRefresh()
      }
-@@ -95,6 +537,12 @@
+@@ -95,6 +734,12 @@
          curatedTemplate = nil
          roamingTemplate = nil
          libraryTemplate = nil
@@ -1201,7 +1398,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func scheduleRefresh() {
-@@ -108,53 +556,364 @@
+@@ -108,53 +753,362 @@
      }
  
      private func refreshPlayerDrivenTemplates() {
@@ -1399,8 +1596,8 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +                }
 +            }
 +        }
-+        // 收藏：CarPlay 会把自定义按钮图强制转成模板渲染（imageWithRenderingMode:template，颜色只剩系统白），
-+        // 所以做不出红心；用「空心 heart → 实心 heart.fill」区分未收藏/已收藏。
++        // 收藏：CarPlay 会把自定义按钮图强制转成模板渲染，颜色保不住；
++        // 已收藏时图像先用实心 heart.fill，再由 CPUIMediaButton 钩子（见 sonicoveInstallCarPlayMediaButtonHooks）换成烘好的红心。
 +        favoriteButton.isSelected = false
 +
 +        // 3) 播放列表（当前队列）
@@ -1413,7 +1610,11 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        }
 +
 +        template.updateNowPlayingButtons([modeButton, favoriteButton, queueButton])
-+        sonicoveCarPlayLog("refreshNowPlayingButtons: buttons updated count=3")
++        // 给按钮打个标记：已收藏的红心用特殊 identifier，CPUIMediaButton 的钩子看到它就把图换成烘好的红心
++        sonicoveTagNowPlayingButton(modeButton, "sonicove.mode")
++        sonicoveTagNowPlayingButton(favoriteButton, liked ? sonicoveLikedHeartIdentifier : sonicoveUnlikedHeartIdentifier)
++        sonicoveTagNowPlayingButton(queueButton, "sonicove.queue")
++        sonicoveCarPlayLog("refreshNowPlayingButtons: buttons updated count=3 liked=\(liked)")
 +    }
 +
 +    private func modeButtonImage(for mode: PlayMode) -> UIImage {
@@ -1433,7 +1634,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    private func buttonImage(_ symbol: String) -> UIImage {
 +        let config = UIImage.SymbolConfiguration(pointSize: 72, weight: .semibold)
 +        guard let base = UIImage(systemName: symbol, withConfiguration: config)?.cgImage else { return UIImage() }
-+        let trimmed = Self.trimTransparent(base) ?? base
++        let trimmed = sonicoveTrimTransparent(base) ?? base
 +        let side: CGFloat = 60
 +        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
 +        return renderer.image { _ in
@@ -1479,36 +1680,37 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    }
 +
 +    /// 平台行里的单个图标：品牌 logo + 平台名（iOS 17.0 没 imageTitles，自己画到图里）。
-+    /// logo 与文字的整块在 95x95 瓦片里上下左右居中；选中的平台加白色圆角高亮框。
++    /// 实测（车机 1278pt 屏，图标边长 95）卡片高 184pt、图标框顶在卡片 72pt 处（下方只留 24pt）→
++    /// 主机把图标框摆得偏低；把墨迹（logo+文字）画到瓦片最顶端，墨迹高 41pt → 屏幕 y 72..113 → 正好落在卡片正中。
 +    private func platformRowImage(for provider: SearchProvider, selected: Bool) -> UIImage {
 +        let side: CGFloat = 95
-+        let logoSide: CGFloat = 58
-+        let fontSize: CGFloat = 13
-+        let textHeight: CGFloat = 17
-+        let gap: CGFloat = 2
++        let logoSide: CGFloat = 28
++        let fontSize: CGFloat = 11
++        let textHeight: CGFloat = 12
++        let gap: CGFloat = 1
 +        let size = CGSize(width: side, height: side)
 +        let renderer = UIGraphicsImageRenderer(size: size)
 +        let name = platformDisplayName(provider)
 +        return renderer.image { context in
 +            let groupHeight = logoSide + gap + textHeight
-+            let top = (side - groupHeight) / 2
++            let top: CGFloat = 0
 +            if selected {
-+                let frameRect = CGRect(x: 3, y: max(2, top - 5), width: side - 6, height: min(side - 4, groupHeight + 10))
-+                let path = UIBezierPath(roundedRect: frameRect, cornerRadius: 15)
++                let frameRect = CGRect(x: 20, y: 0, width: side - 40, height: groupHeight + 4)
++                let path = UIBezierPath(roundedRect: frameRect, cornerRadius: 10)
 +                UIColor.white.withAlphaComponent(0.20).setFill()
 +                path.fill()
 +                UIColor.white.setStroke()
-+                path.lineWidth = 2.5
++                path.lineWidth = 2
 +                path.stroke()
 +            }
 +            let logoRect = CGRect(x: (side - logoSide) / 2, y: top, width: logoSide, height: logoSide)
 +            if let brand = provider.brandImageName, let logo = UIImage(named: brand) {
 +                context.cgContext.saveGState()
-+                UIBezierPath(roundedRect: logoRect, cornerRadius: 13).addClip()
++                UIBezierPath(roundedRect: logoRect, cornerRadius: 7).addClip()
 +                logo.draw(in: logoRect)
 +                context.cgContext.restoreGState()
 +            } else if let symbol = UIImage(systemName: provider.icon)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
-+                symbol.draw(in: logoRect.insetBy(dx: 9, dy: 9))
++                symbol.draw(in: logoRect.insetBy(dx: 5, dy: 5))
 +            }
 +            let paragraph = NSMutableParagraphStyle()
 +            paragraph.alignment = .center
@@ -1540,24 +1742,17 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    private func makePlatformRowImages() -> [UIImage] {
 +        let platforms = enabledPlatforms
 +        let selected = effectivePlatform
-+        let carWidth = carScreenWidth
-+        // 主机公式（CPUIImageRowCell）：contentWidth = 卡片宽 − 24；基础槽位数 m0 = max(4, floor((contentWidth + 8) / 103))，
-+        // 图标边长 = floor((contentWidth + 8) / n) − 8（最大 95）；若算出的总宽超了（fit > contentWidth − 12 − 边长），
-+        // 主机就把 stack 拉满 contentWidth 并均分间距 → 只有这种时候才是真正左右均分的居中。
-+        // 卡片宽实测 ≈ 车机屏宽 × 0.7516（1278pt 屏 → 卡片 ~962，contentWidth ~938 → m0 = 9）。
-+        let contentWidth = carWidth * 0.7516 - 24
-+        let m0 = max(4, Int((contentWidth + 8) / 103))
-+        var slotCount = max(platforms.count, m0)
-+        // 左右占位要一样多才对称居中 → 槽位总数与真实平台数同奇偶（多占一个槽也要同奇偶）
++        // 用户要「默认 8 个」：固定 8 个槽位（6 个平台时左右各 1 个透明占位，6 个图标落在正中间）
++        var slotCount = 8
++        if platforms.count > slotCount { slotCount = platforms.count }
++        // 左右占位要一样多才对称居中 → 槽位总数与真实平台数同奇偶
 +        if (slotCount - platforms.count) % 2 != 0 { slotCount += 1 }
-+        // 主机最多只会用到 m0+1 个槽（再多它只取 m0+1 个）
-+        if slotCount > m0 + 1 { slotCount = m0 }
 +        let pad = max(0, slotCount - platforms.count)
 +        let leading = pad / 2
 +        let trailing = pad - leading
 +        let slots: [SearchProvider?] = Array(repeating: nil, count: leading) + platforms + Array(repeating: nil, count: trailing)
 +        platformRowSlots = slots
-+        sonicoveCarPlayLog("platform row: carWidth=\(Int(carWidth)) content=\(Int(contentWidth)) m0=\(m0) slots=\(slots.count) platforms=\(platforms.count) pad=\(pad)")
++        sonicoveCarPlayLog("platform row: slots=\(slots.count) platforms=\(platforms.count) pad=\(pad)")
 +        return slots.map { provider in
 +            if let provider {
 +                return platformRowImage(for: provider, selected: provider == selected)
@@ -1588,7 +1783,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
          if let currentSong = player.currentSong {
              let currentItem = makeTrackItem(
-@@ -190,24 +949,46 @@
+@@ -190,24 +1144,46 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -1641,7 +1836,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          }
  
          if !playlists.isEmpty {
-@@ -215,37 +996,35 @@
+@@ -215,37 +1191,35 @@
              sections.append(CPListSection(items: items, header: "推荐歌单", sectionIndexTitle: nil))
          }
  
@@ -1694,7 +1889,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
                  ])
              ])
              return
-@@ -253,20 +1032,20 @@
+@@ -253,20 +1227,20 @@
  
          let items = playlists.map { makePlaylistItem($0) }
          curatedTemplate.updateSections([
@@ -1719,7 +1914,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -283,6 +1062,69 @@
+@@ -283,6 +1257,69 @@
          ])
      }
  
@@ -1789,7 +1984,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func refreshLibrary() {
          guard let libraryTemplate, let player else { return }
          var sections: [CPListSection] = []
-@@ -304,7 +1146,7 @@
+@@ -304,7 +1341,7 @@
  
          if sections.isEmpty {
              sections.append(CPListSection(items: [
@@ -1798,7 +1993,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              ]))
          }
          libraryTemplate.updateSections(sections)
-@@ -312,7 +1154,7 @@
+@@ -312,7 +1349,7 @@
  
      private func makePlaylistItem(_ playlist: Playlist) -> CPListItem {
          let detail = playlist.playCount > 0
@@ -1807,7 +2002,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -356,69 +1198,53 @@
+@@ -356,69 +1393,53 @@
  
          Task { [weak self, weak template] in
              do {
@@ -1820,26 +2015,39 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 -                            CPListSection(items: [
 -                                CPListItem(text: "歌单暂无歌曲", detailText: playlist.playlistDescription)
 -                            ])
--                        ])
++                    template?.updateSections([
++                        CPListSection(items: [
++                            CPListItem(text: "歌单暂无歌曲", detailText: playlist.playlistDescription)
+                         ])
 -                    }
--                    return
--                }
++                    ])
+                     return
+                 }
 -                await MainActor.run {
 -                    let items = songs.enumerated().map { index, song in
 -                        self?.makeTrackItem(song, tracks: songs, startIndex: index)
 -                    }.compactMap { $0 }
 -                    template?.updateSections([
 -                        CPListSection(items: items, header: "\(songs.count) 首", sectionIndexTitle: nil)
--                    ])
++                let items = songs.enumerated().map { index, song in
++                    self.makeTrackItem(song, tracks: songs, startIndex: index)
++                }
++                template?.updateSections([
++                    CPListSection(items: items, header: "\(songs.count) 首", sectionIndexTitle: nil)
++                ])
++            } catch {
++                template?.updateSections([
++                    CPListSection(items: [
++                        CPListItem(text: "歌单加载失败", detailText: "请稍后重试")
+                     ])
 -                }
 -            } catch {
 -                await MainActor.run {
-                     template?.updateSections([
-                         CPListSection(items: [
+-                    template?.updateSections([
+-                        CPListSection(items: [
 -                            CPListItem(text: "歌单加载失败", detailText: "请稍后重试")
-+                            CPListItem(text: "歌单暂无歌曲", detailText: playlist.playlistDescription)
-                         ])
-                     ])
+-                        ])
+-                    ])
 -                }
 -            }
 -        }
@@ -1860,19 +2068,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 -                    }.compactMap { $0 }
 -                    template?.updateSections([
 -                        CPListSection(items: items, header: "\(songs.count) 首", sectionIndexTitle: nil)
-+                    return
-+                }
-+                let items = songs.enumerated().map { index, song in
-+                    self.makeTrackItem(song, tracks: songs, startIndex: index)
-+                }
-+                template?.updateSections([
-+                    CPListSection(items: items, header: "\(songs.count) 首", sectionIndexTitle: nil)
-+                ])
-+            } catch {
-+                template?.updateSections([
-+                    CPListSection(items: [
-+                        CPListItem(text: "歌单加载失败", detailText: "请稍后重试")
-                     ])
+-                    ])
 -                }
 -            } catch {
 -                await MainActor.run {
@@ -1912,7 +2108,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          template.isUpNextButtonEnabled = false
          template.isAlbumArtistButtonEnabled = false
          interfaceController.pushTemplate(template, animated: true, completion: nil)
-@@ -430,11 +1256,65 @@
+@@ -430,11 +1451,65 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -12058,17 +12254,19 @@ diff --git a/Sonicove/WebLoginDataCleaner.swift b/Sonicove/WebLoginDataCleaner.s
 diff --git a/project.yml b/project.yml
 --- a/project.yml
 +++ b/project.yml
-@@ -24,8 +24,8 @@
+@@ -24,9 +24,9 @@
          name: QishuiAssets
      settings:
        base:
 -        PRODUCT_BUNDLE_IDENTIFIER: com.sonicove.app
 -        MARKETING_VERSION: "1.7.49"
+-        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.55"
-         CURRENT_PROJECT_VERSION: "55"
++        MARKETING_VERSION: "0.0.56"
++        CURRENT_PROJECT_VERSION: "56"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
+         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 @@ -34,14 +34,13 @@
      info:
        path: Sonicove/Info.plist
