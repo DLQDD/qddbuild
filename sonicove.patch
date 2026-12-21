@@ -3951,7 +3951,7 @@ diff --git a/Sonicove/FavoritesStore.swift b/Sonicove/FavoritesStore.swift
  
      private init() {
          qqFavoriteSongs = Self.loadSongs(qqKey)
-@@ -95,11 +98,80 @@
+@@ -95,11 +98,81 @@
          case .kugou:
              let liked = !isLiked(song)
              updateKugou(song, liked: liked)
@@ -4017,9 +4017,10 @@ diff --git a/Sonicove/FavoritesStore.swift b/Sonicove/FavoritesStore.swift
 +        return created.id
 +    }
 +
-+    /// 汽水：官方接口写入「我喜欢」收藏
++    /// 汽水：官方接口写入「我喜欢」收藏（QishuiService 是 @MainActor）
++    @MainActor
 +    private func syncQishuiFavorite(_ song: Song, liked: Bool) async {
-+        guard QishuiBridge.isLoggedIn else {
++        guard QishuiService.isLoggedIn else {
 +            SonicoveLogger.shared.log("汽水收藏同步：未登录，只存本地：\(song.name)", level: .debug)
 +            return
 +        }
