@@ -1002,7 +1002,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          SonicoveCarPlayCoordinator.shared.didDisconnect()
      }
  }
-@@ -29,6 +326,16 @@
+@@ -29,6 +326,45 @@
      private var refreshScheduled = false
      private var contentTask: Task<Void, Never>?
      private var contentGeneration = 0
@@ -1016,10 +1016,39 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    /// 只有这些字段真变了才重建 CPListItem + updateSections（否则每秒 5 次 XPC 会让车机滚动/响应变卡）
 +    private var lastPlayerRefreshSignature = ""
 +    private let artworkCache = NSCache<NSURL, UIImage>()
++    /// 车机端选中的平台（独立于手机端页面，持久化在 UserDefaults）
++    private static let platformDefaultsKey = "sonicove.carplay.platform.v1"
++    private var currentPlatform: SearchProvider = {
++        let raw = UserDefaults.standard.string(forKey: "sonicove.carplay.platform.v1") ?? ""
++        return SearchProvider(rawValue: raw) ?? .netease
++    }()
++
++    /// 用户在手机端启用的平台（按自定义顺序）
++    private var enabledPlatforms: [SearchProvider] {
++        let list = PlatformPreferenceStore.shared.enabledSearchProviders
++        return list.isEmpty ? [.netease] : list
++    }
++
++    /// 当前生效平台：如果手机端把关掉的平台存进去了，自动回落到第一个可用平台
++    private var effectivePlatform: SearchProvider {
++        let list = enabledPlatforms
++        return list.contains(currentPlatform) ? currentPlatform : (list.first ?? .netease)
++    }
++
++    /// 车机端换平台：记住选择 → 重建根列表（平台选项高亮）→ 按新平台重新拉内容
++    private func selectPlatform(_ provider: SearchProvider) {
++        guard provider != effectivePlatform else { return }
++        currentPlatform = provider
++        UserDefaults.standard.set(provider.rawValue, forKey: Self.platformDefaultsKey)
++        sonicoveCarPlayLog("platform switched: \(provider.rawValue)")
++        lastPlayerRefreshSignature = ""
++        scheduleRefresh()
++        reloadRemoteContent()
++    }
  
      private var recommendTemplate: CPListTemplate?
      private var curatedTemplate: CPListTemplate?
-@@ -37,6 +344,7 @@
+@@ -37,6 +373,7 @@
  
      private override init() {
          super.init()
@@ -1027,7 +1056,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      func configure(player: PlayerManager) {
-@@ -57,9 +365,11 @@
+@@ -57,9 +394,11 @@
      }
  
      func didConnect(interfaceController: CPInterfaceController) {
@@ -1041,7 +1070,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          recommend.tabImage = UIImage(systemName: "house")
          recommend.emptyViewTitleVariants = ["暂无推荐内容"]
  
-@@ -80,8 +390,40 @@
+@@ -80,8 +419,36 @@
          roamingTemplate = roaming
          libraryTemplate = library
  
@@ -1055,10 +1084,6 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        library.updateSections([CPListSection(items: [CPListItem(text: "正在加载播放记录…", detailText: nil)])])
 +
 +        sonicoveCarPlayLog("coordinator didConnect: templates built")
-+        recommend.updateSections([CPListSection(items: [CPListItem(text: "正在加载推荐…", detailText: nil)])])
-+        curated.updateSections([CPListSection(items: [CPListItem(text: "正在加载精选…", detailText: nil)])])
-+        roaming.updateSections([CPListSection(items: [CPListItem(text: "正在加载漫游…", detailText: nil)])])
-+        library.updateSections([CPListSection(items: [CPListItem(text: "正在加载播放记录…", detailText: nil)])])
 +        sonicoveCarPlayLog("coordinator didConnect: placeholders set, calling setRootTemplate main=\(Thread.isMainThread)")
 +        interfaceController.delegate = CarPlayInterfaceObserver.shared
 +        rootCompletionFired = false
@@ -1084,7 +1109,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          reloadRemoteContent()
          scheduleRefresh()
      }
-@@ -95,6 +437,11 @@
+@@ -95,6 +462,11 @@
          curatedTemplate = nil
          roamingTemplate = nil
          libraryTemplate = nil
@@ -1096,13 +1121,13 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func scheduleRefresh() {
-@@ -108,10 +455,28 @@
+@@ -108,53 +480,190 @@
      }
  
      private func refreshPlayerDrivenTemplates() {
 -        guard interfaceController != nil else { return }
 +        guard interfaceController != nil, let player else { return }
-+        let signature = "\(player.currentSong?.identityKey ?? "-")|\(player.queue.count)|\(player.history.count)|\(player.playMode.rawValue)|\(player.isPlaying)"
++        let signature = "\(player.currentSong?.identityKey ?? "-")|\(player.queue.count)|\(player.history.count)|\(player.playMode.rawValue)|\(player.isPlaying)|\(effectivePlatform.rawValue)"
 +        guard signature != lastPlayerRefreshSignature else { return }
 +        lastPlayerRefreshSignature = signature
          refreshRecommend()
@@ -1126,7 +1151,121 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func reloadRemoteContent() {
-@@ -146,14 +511,46 @@
+         contentTask?.cancel()
+         contentGeneration += 1
+         let generation = contentGeneration
++        let platform = effectivePlatform
++
++        // 换平台先清空上一平台的内容，避免车机上还显示旧平台的歌单
++        remoteSections = []
++        applyRootSections()
++        curatedTemplate?.updateSections([
++            CPListSection(items: [CPListItem(text: "正在加载\(platform.rawValue)精选…", detailText: nil)])
++        ])
++        roamingTemplate?.updateSections([
++            CPListSection(items: [CPListItem(text: "正在加载\(platform.rawValue)漫游…", detailText: nil)])
++        ])
+ 
+         contentTask = Task { [weak self] in
+             guard let self else { return }
+-
+-            async let recommendations = NetEaseAPI.shared.recommendedHomePlaylists(loggedIn: false, limit: 12)
+-            async let curated = (try? await NetEaseAPI.shared.highQualityPlaylists(limit: 18)) ?? []
+-            async let daily = (try? await NetEaseAPI.shared.dailyRecommend()) ?? []
+-            async let topLists = (try? await NetEaseAPI.shared.topLists()) ?? []
+-            async let roaming = (try? await NetEaseAPI.shared.personalFM(limit: 30)) ?? []
+-
+-            let loadedRecommendations = await recommendations
+-            let loadedCurated = await curated
+-            let loadedDaily = await daily
+-            let loadedTopLists = await topLists
+-            let loadedRoaming = await roaming
++            var playlists: [Playlist] = []
++            var daily: [Song] = []
++            var charts: [CarPlayChartEntry] = []
++            var curated: [Playlist] = []
++            var roaming: [Song] = []
++
++            switch platform {
++            case .netease:
++                async let recommendations = NetEaseAPI.shared.recommendedHomePlaylists(loggedIn: false, limit: 12)
++                async let curatedLists = (try? await NetEaseAPI.shared.highQualityPlaylists(limit: 18)) ?? []
++                async let dailySongs = (try? await NetEaseAPI.shared.dailyRecommend()) ?? []
++                async let topLists = (try? await NetEaseAPI.shared.topLists()) ?? []
++                async let fm = (try? await NetEaseAPI.shared.personalFM(limit: 30)) ?? []
++                playlists = await recommendations
++                curated = await curatedLists
++                daily = await dailySongs
++                charts = (await topLists).map { list in
++                    CarPlayChartEntry(name: list.name, subtitle: list.updateFrequency, coverURL: list.coverURL, source: .neteaseTop(list.id))
++                }
++                roaming = await fm
++
++            case .qq:
++                async let hotLists = (try? await QQMusicAPI.shared.hotPlaylists(limit: 18)) ?? []
++                async let dailySongs = (try? await QQMusicAPI.shared.recommendSongs(limit: 30)) ?? []
++                async let topLists = (try? await QQMusicAPI.shared.topLists()) ?? []
++                playlists = await hotLists
++                curated = await hotLists
++                daily = await dailySongs
++                charts = (await topLists).map { info in
++                    CarPlayChartEntry(name: info.name, subtitle: info.subTitle, coverURL: info.coverURL, source: .qqTop(info.id))
++                }
++                roaming = await dailySongs
++
++            case .kugou:
++                async let recommendLists = (try? await KugouMusicAPI.shared.recommendPlaylists(limit: 18)) ?? []
++                async let dailySongs = (try? await KugouMusicAPI.shared.everydayRecommend(limit: 30)) ?? []
++                async let topLists = (try? await KugouMusicAPI.shared.topLists(limit: 10)) ?? []
++                async let fm = (try? await KugouMusicAPI.shared.personalFM(limit: 12)) ?? []
++                playlists = await recommendLists
++                curated = await recommendLists
++                daily = await dailySongs
++                charts = (await topLists).map { info in
++                    CarPlayChartEntry(name: info.name, subtitle: info.updateFrequency, coverURL: info.coverURL, source: .kugouRank(info.id))
++                }
++                roaming = await fm
++
++            case .kuwo, .migu:
++                let lists: [Playlist]
++                let songs: [Song]
++                if platform == .kuwo {
++                    lists = (try? await AdditionalCatalogSearchAPI.searchKuwoPlaylists(keyword: "热门", limit: 18)) ?? []
++                    songs = (try? await AdditionalCatalogSearchAPI.searchKuwo(keyword: "热门歌曲", limit: 30)) ?? []
++                } else {
++                    lists = (try? await AdditionalCatalogSearchAPI.searchMiguPlaylists(keyword: "热门", limit: 18)) ?? []
++                    songs = (try? await AdditionalCatalogSearchAPI.searchMigu(keyword: "热门歌曲", limit: 30)) ?? []
++                }
++                playlists = lists
++                curated = lists
++                daily = songs
++                roaming = songs
++
++            case .qishui:
++                async let recommendLists = (try? await QishuiService.recommendedPlaylists(limit: 18)) ?? []
++                async let chartLists = (try? await QishuiService.charts()) ?? []
++                async let hotSongs = (try? await QishuiService.searchSongs(keyword: "热歌", limit: 30)) ?? []
++                playlists = await recommendLists
++                curated = await recommendLists
++                daily = await hotSongs
++                charts = (await chartLists).map { list in
++                    CarPlayChartEntry(name: list.name, subtitle: "榜单", coverURL: list.coverURL, source: .qishuiChart(list.id))
++                }
++                roaming = await hotSongs
++            }
+ 
+             guard !Task.isCancelled, generation == self.contentGeneration else { return }
+-            self.updateRecommend(
+-                playlists: loadedRecommendations,
+-                daily: loadedDaily,
+-                topLists: loadedTopLists
+-            )
+-            self.updateCurated(playlists: loadedCurated)
+-            self.updateRoaming(songs: loadedRoaming)
++            self.updateRecommend(platform: platform, playlists: playlists, daily: daily, charts: charts)
++            self.updateCurated(playlists: curated, platform: platform)
++            self.updateRoaming(songs: roaming, platform: platform)
+         }
      }
  
      private func refreshNowPlaying() {
@@ -1173,13 +1312,36 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 -        guard let recommendTemplate, let player else { return }
 +        guard let player else { return }
          var sections: [CPListSection] = []
++
++        // 平台切换（对应手机端推荐页顶部的平台选择）：车机上也能换源
++        let platform = effectivePlatform
++        let platformItems: [CPListItem] = enabledPlatforms.map { provider in
++            let selected = provider == platform
++            let item = CPListItem(text: provider.rawValue, detailText: selected ? "当前平台" : nil)
++            if let brand = provider.brandImageName, let brandImage = UIImage(named: brand) {
++                item.setImage(brandImage)
++            } else {
++                item.setImage(UIImage(systemName: provider.icon))
++            }
++            item.accessoryType = .none
++            item.handler = { [weak self] _, completion in
++                self?.selectPlatform(provider)
++                completion()
++            }
++            return item
++        }
++        sections.append(CPListSection(items: platformItems, header: "平台（\(platform.rawValue)）", sectionIndexTitle: nil))
  
          if let currentSong = player.currentSong {
-@@ -190,7 +587,29 @@
+             let currentItem = makeTrackItem(
+@@ -190,24 +699,46 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
 -        recommendTemplate.updateSections(sections)
+-    }
+-
+-    private func updateRecommend(playlists: [Playlist], daily: [Song], topLists: [TopList]) {
 +
 +        let curatedItem = CPListItem(text: "精选歌单", detailText: "高品质推荐")
 +        curatedItem.setImage(UIImage(systemName: "sparkles"))
@@ -1203,19 +1365,49 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +
 +        playerSections = sections
 +        applyRootSections()
-     }
++    }
++
++    private func updateRecommend(platform: SearchProvider, playlists: [Playlist], daily: [Song], charts: [CarPlayChartEntry]) {
+         guard let recommendTemplate else { return }
+         var sections: [CPListSection] = []
  
-     private func updateRecommend(playlists: [Playlist], daily: [Song], topLists: [TopList]) {
-@@ -207,7 +626,7 @@
+         if !daily.isEmpty {
+             let dailyItem = CPListItem(
+                 text: "每日推荐",
+-                detailText: "\(daily.count) 首歌曲"
++                detailText: "\(daily.count) 首歌曲 · \(platform.rawValue)"
+             )
+             dailyItem.setImage(UIImage(systemName: "calendar"))
+             dailyItem.handler = { [weak self] _, completion in
                  self?.pushTrackList(title: "每日推荐", tracks: daily)
                  completion()
              }
 -            sections.append(CPListSection(items: [dailyItem], header: "Sonicove", sectionIndexTitle: nil))
-+            sections.append(CPListSection(items: [dailyItem], header: "Music", sectionIndexTitle: nil))
++            sections.append(CPListSection(items: [dailyItem], header: "\(platform.rawValue)推荐", sectionIndexTitle: nil))
          }
  
          if !playlists.isEmpty {
-@@ -230,14 +649,11 @@
+@@ -215,37 +746,35 @@
+             sections.append(CPListSection(items: items, header: "推荐歌单", sectionIndexTitle: nil))
+         }
+ 
+-        if !topLists.isEmpty {
+-            let items = topLists.map { topList in
+-                let item = CPListItem(text: topList.name, detailText: topList.updateFrequency)
++        if !charts.isEmpty {
++            let items = charts.map { entry in
++                let item = CPListItem(text: entry.name, detailText: entry.subtitle)
+                 item.setImage(UIImage(systemName: "chart.bar"))
+                 item.handler = { [weak self] _, completion in
+-                    self?.loadTopList(topList)
++                    self?.pushChart(entry)
+                     completion()
+                 }
+-                setArtwork(for: item, url: topList.coverURL)
++                setArtwork(for: item, url: entry.coverURL)
+                 return item
+             }
+             sections.append(CPListSection(items: items, header: "排行榜", sectionIndexTitle: nil))
          }
  
          if sections.isEmpty {
@@ -1224,17 +1416,126 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 -                    CPListItem(text: "暂无推荐内容", detailText: "请稍后重试")
 -                ])
 -            ])
-+            remoteSections = []
-         } else {
+-        } else {
 -            recommendTemplate.updateSections(sections)
 -        }
-+            remoteSections = sections
+-    }
+-
+-    private func updateCurated(playlists: [Playlist]) {
++            sections = [CPListSection(items: [
++                CPListItem(text: "\(platform.rawValue) 暂无内容", detailText: "换个平台或稍后重试")
++            ])]
 +        }
++        remoteSections = sections
 +        applyRootSections()
++    }
++
++    private func updateCurated(playlists: [Playlist], platform: SearchProvider) {
+         guard let curatedTemplate else { return }
+         if playlists.isEmpty {
+             curatedTemplate.updateSections([
+                 CPListSection(items: [
+-                    CPListItem(text: "暂无精选歌单", detailText: "请稍后重试")
++                    CPListItem(text: "\(platform.rawValue) 暂无精选歌单", detailText: "请稍后重试")
+                 ])
+             ])
+             return
+@@ -253,20 +782,20 @@
+ 
+         let items = playlists.map { makePlaylistItem($0) }
+         curatedTemplate.updateSections([
+-            CPListSection(items: items, header: "精选歌单", sectionIndexTitle: nil)
++            CPListSection(items: items, header: "\(platform.rawValue)精选歌单", sectionIndexTitle: nil)
+         ])
      }
  
-     private func updateCurated(playlists: [Playlist]) {
-@@ -304,7 +720,7 @@
+-    private func updateRoaming(songs: [Song]) {
++    private func updateRoaming(songs: [Song], platform: SearchProvider) {
+         guard let roamingTemplate else { return }
+         if songs.isEmpty {
+-            let item = CPListItem(text: "暂无漫游歌曲", detailText: "当前无法获取漫游内容")
++            let item = CPListItem(text: "暂无漫游歌曲", detailText: "\(platform.rawValue) 当前无法获取内容")
+             item.setImage(UIImage(systemName: "shuffle"))
+             roamingTemplate.updateSections([CPListSection(items: [item])])
+             return
+         }
+ 
+-        let start = CPListItem(text: "开始私人漫游", detailText: "\(songs.count) 首歌曲")
++        let start = CPListItem(text: "开始私人漫游", detailText: "\(songs.count) 首歌曲 · \(platform.rawValue)")
+         start.setImage(UIImage(systemName: "play.fill"))
+         start.handler = { [weak self] _, completion in
+             self?.player?.play(songs: songs, startAt: 0)
+@@ -283,6 +812,69 @@
+         ])
+     }
+ 
++    // MARK: - 榜单
++
++    private enum CarPlayChartSource {
++        case neteaseTop(Int)
++        case qqTop(Int)
++        case kugouRank(Int)
++        case qishuiChart(Int)
++    }
++
++    private struct CarPlayChartEntry {
++        let name: String
++        let subtitle: String
++        let coverURL: URL?
++        let source: CarPlayChartSource
++    }
++
++    private func loadChartSongs(_ source: CarPlayChartSource) async throws -> [Song] {
++        switch source {
++        case .neteaseTop(let id):
++            return try await NetEaseAPI.shared.playlistTracks(id: id)
++        case .qqTop(let id):
++            return try await QQMusicAPI.shared.topListSongs(topid: id)
++        case .kugouRank(let id):
++            return try await KugouMusicAPI.shared.rankSongs(rankID: id, limit: 100)
++        case .qishuiChart(let id):
++            return try await QishuiService.chartSongs(id: id)
++        }
++    }
++
++    private func pushChart(_ entry: CarPlayChartEntry) {
++        guard let interfaceController else { return }
++        let template = CPListTemplate(title: entry.name, sections: [])
++        template.emptyViewTitleVariants = ["正在加载榜单"]
++        interfaceController.pushTemplate(template, animated: true, completion: nil)
++
++        Task { [weak self, weak template] in
++            guard let self else { return }
++            do {
++                let songs = try await self.loadChartSongs(entry.source)
++                guard !songs.isEmpty else {
++                    template?.updateSections([
++                        CPListSection(items: [
++                            CPListItem(text: "榜单暂无歌曲", detailText: entry.name)
++                        ])
++                    ])
++                    return
++                }
++                let items = songs.enumerated().map { index, song in
++                    self.makeTrackItem(song, tracks: songs, startIndex: index)
++                }
++                template?.updateSections([
++                    CPListSection(items: items, header: "\(songs.count) 首", sectionIndexTitle: nil)
++                ])
++            } catch {
++                template?.updateSections([
++                    CPListSection(items: [
++                        CPListItem(text: "榜单加载失败", detailText: "请稍后重试")
++                    ])
++                ])
++            }
++        }
++    }
++
+     private func refreshLibrary() {
+         guard let libraryTemplate, let player else { return }
+         var sections: [CPListSection] = []
+@@ -304,7 +896,7 @@
  
          if sections.isEmpty {
              sections.append(CPListSection(items: [
@@ -1243,7 +1544,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              ]))
          }
          libraryTemplate.updateSections(sections)
-@@ -312,7 +728,7 @@
+@@ -312,7 +904,7 @@
  
      private func makePlaylistItem(_ playlist: Playlist) -> CPListItem {
          let detail = playlist.playCount > 0
@@ -1252,7 +1553,104 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -419,6 +835,7 @@
+@@ -356,69 +948,53 @@
+ 
+         Task { [weak self, weak template] in
+             do {
+-                let songs = try await NetEaseAPI.shared.playlistTracks(id: playlist.id)
++                guard let self else { return }
++                let songs = try await self.playlistSongs(for: playlist)
+                 guard !songs.isEmpty else {
+-                    await MainActor.run {
+-                        template?.updateSections([
+-                            CPListSection(items: [
+-                                CPListItem(text: "歌单暂无歌曲", detailText: playlist.playlistDescription)
+-                            ])
+-                        ])
+-                    }
+-                    return
+-                }
+-                await MainActor.run {
+-                    let items = songs.enumerated().map { index, song in
+-                        self?.makeTrackItem(song, tracks: songs, startIndex: index)
+-                    }.compactMap { $0 }
+-                    template?.updateSections([
+-                        CPListSection(items: items, header: "\(songs.count) 首", sectionIndexTitle: nil)
+-                    ])
+-                }
+-            } catch {
+-                await MainActor.run {
+                     template?.updateSections([
+                         CPListSection(items: [
+-                            CPListItem(text: "歌单加载失败", detailText: "请稍后重试")
++                            CPListItem(text: "歌单暂无歌曲", detailText: playlist.playlistDescription)
+                         ])
+                     ])
+-                }
+-            }
+-        }
+-    }
+-
+-    private func loadTopList(_ topList: TopList) {
+-        guard let interfaceController else { return }
+-        let template = CPListTemplate(title: topList.name, sections: [])
+-        template.emptyViewTitleVariants = ["正在加载排行榜"]
+-        interfaceController.pushTemplate(template, animated: true, completion: nil)
+-
+-        Task { [weak self, weak template] in
+-            do {
+-                let songs = try await NetEaseAPI.shared.playlistTracks(id: topList.id)
+-                await MainActor.run {
+-                    let items = songs.enumerated().map { index, song in
+-                        self?.makeTrackItem(song, tracks: songs, startIndex: index)
+-                    }.compactMap { $0 }
+-                    template?.updateSections([
+-                        CPListSection(items: items, header: "\(songs.count) 首", sectionIndexTitle: nil)
++                    return
++                }
++                let items = songs.enumerated().map { index, song in
++                    self.makeTrackItem(song, tracks: songs, startIndex: index)
++                }
++                template?.updateSections([
++                    CPListSection(items: items, header: "\(songs.count) 首", sectionIndexTitle: nil)
++                ])
++            } catch {
++                template?.updateSections([
++                    CPListSection(items: [
++                        CPListItem(text: "歌单加载失败", detailText: "请稍后重试")
+                     ])
+-                }
+-            } catch {
+-                await MainActor.run {
+-                    template?.updateSections([
+-                        CPListSection(items: [
+-                            CPListItem(text: "排行榜加载失败", detailText: "请稍后重试")
+-                        ])
+-                    ])
+-                }
+-            }
++                ])
++            }
++        }
++    }
++
++    /// 按歌单来源拉歌（与手机端 PlaylistView 保持一致）
++    private func playlistSongs(for playlist: Playlist) async throws -> [Song] {
++        switch playlist.source {
++        case .kugou:
++            return try await KugouMusicAPI.shared.playlistSongs(playlist: playlist)
++        case .qq:
++            return try await QQMusicAPI.shared.playlistSongs(listID: playlist.id)
++        case .qishui:
++            let rawID = playlist.qishuiPlaylistID ?? String(playlist.id)
++            return try await QishuiService.playlistSongs(playlistID: rawID, type: 4)
++        case .kuwo, .migu:
++            return try await AdditionalCatalogSearchAPI.playlistSongs(source: playlist.source, id: playlist.id)
++        case .netease:
++            return try await NetEaseAPI.shared.playlistTracks(id: playlist.id)
+         }
+     }
+ 
      private func showNowPlaying() {
          guard let interfaceController, player?.currentSong != nil else { return }
          let template = CPNowPlayingTemplate.shared
@@ -1260,7 +1658,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          template.isUpNextButtonEnabled = false
          template.isAlbumArtistButtonEnabled = false
          interfaceController.pushTemplate(template, animated: true, completion: nil)
-@@ -430,11 +847,65 @@
+@@ -430,11 +1006,65 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -11251,8 +11649,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.49"
-+        CURRENT_PROJECT_VERSION: "49"
++        MARKETING_VERSION: "0.0.50"
++        CURRENT_PROJECT_VERSION: "50"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
