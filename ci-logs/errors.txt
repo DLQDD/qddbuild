@@ -1,3 +1,4 @@
-/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/CodaNowPlayingView.swift:446:77: error: argument 'layout' must precede argument 'width'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/CarPlaySupport.swift:216:34: error: unterminated string literal
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/CarPlaySupport.swift:216:34: error: Unterminated string literal
 ** BUILD FAILED **
 The following build commands failed:
