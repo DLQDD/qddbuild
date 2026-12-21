@@ -684,7 +684,7 @@ new file mode 100644
 diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 --- a/Sonicove/CarPlaySupport.swift
 +++ b/Sonicove/CarPlaySupport.swift
-@@ -1,20 +1,299 @@
+@@ -1,20 +1,324 @@
  import CarPlay
  import Combine
 +import Darwin
@@ -923,6 +923,30 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    return parts.joined(separator: " | ")
 +}
 +
++var sonicoveCarPlayHookInstalled = false
++
++/// 0.0.47：探主机是不是把我们的模板当「非法模板」直接丢掉了（主机侧 CPSTemplateInstance
++/// 在 `_templateIsValidForCurrentEntitlement:` 失败时会调 App 侧的 `clientPushedIllegalTemplateOfClass:`，
++/// 而 CPInterfaceController 里这个方法的实现是个空块——完全静默）。
++func sonicoveInstallCarPlayHooks() {
++    guard !sonicoveCarPlayHookInstalled else { return }
++    sonicoveCarPlayHookInstalled = true
++    let cls: AnyClass = CPInterfaceController.self
++    let sel = NSSelectorFromString("clientPushedIllegalTemplateOfClass:")
++    guard let m = class_getInstanceMethod(cls, sel) else {
++        sonicoveCarPlayLog("hook: clientPushedIllegalTemplateOfClass not found")
++        return
++    }
++    typealias Fn = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
++    let orig = unsafeBitCast(method_getImplementation(m), to: Fn.self)
++    let block: @convention(block) (AnyObject, AnyObject?) -> Void = { obj, arg in
++        sonicoveCarPlayLog("interface clientPushedIllegalTemplateOfClass: \(String(describing: arg))")
++        orig(obj, sel, arg)
++    }
++    method_setImplementation(m, imp_implementationWithBlock(block))
++    sonicoveCarPlayLog("hook: clientPushedIllegalTemplateOfClass installed")
++}
++
 +final class CarPlayInterfaceObserver: NSObject, CPInterfaceControllerDelegate {
 +    static let shared = CarPlayInterfaceObserver()
 +
@@ -961,6 +985,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        sonicoveLogSelfEntitlementProbe()
 +        sonicoveCarPlayLog("delegate didConnect: begin main=\(Thread.isMainThread)")
 +        sonicoveCarPlayLog("gate probe: \(sonicoveCarPlayGateProbe(interfaceController))")
++        sonicoveInstallCarPlayHooks()
 +        sonicoveCarPlayLog("window at connect: \(sonicoveCarPlayWindowSummary(scene))")
 +        sonicoveCarPlayWindowProbe(scene)
 +        sonicoveCarPlayLog("car screen attach: \(SonicoveCarScreenHost.shared.attachIfPossible())")
@@ -984,7 +1009,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          SonicoveCarPlayCoordinator.shared.didDisconnect()
      }
  }
-@@ -29,6 +308,12 @@
+@@ -29,6 +333,12 @@
      private var refreshScheduled = false
      private var contentTask: Task<Void, Never>?
      private var contentGeneration = 0
@@ -997,7 +1022,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
      private var recommendTemplate: CPListTemplate?
      private var curatedTemplate: CPListTemplate?
-@@ -57,9 +342,10 @@
+@@ -57,9 +367,10 @@
      }
  
      func didConnect(interfaceController: CPInterfaceController) {
@@ -1009,7 +1034,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          recommend.tabImage = UIImage(systemName: "house")
          recommend.emptyViewTitleVariants = ["暂无推荐内容"]
  
-@@ -80,8 +366,39 @@
+@@ -80,8 +391,40 @@
          roamingTemplate = roaming
          libraryTemplate = library
  
@@ -1039,6 +1064,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
 +            guard let self, let controller = self.interfaceController else { return }
 +            sonicoveCarPlayLog("1.5s later: completionFired=\(self.rootCompletionFired) rootTemplate=\(type(of: controller.rootTemplate)) templates=\(controller.templates.count)")
++            sonicoveCarPlayLog("1.5s ic probe: connection=\(sonicoveReadPrivateObject(controller, "connection")) templateProvider=\(sonicoveReadPrivateObject(controller, "templateProvider"))")
 +            if !self.rootCompletionFired {
 +                sonicoveCarPlayLog("fallback: setRootTemplate(CPNowPlayingTemplate.shared, animated: false)")
 +                controller.setRootTemplate(CPNowPlayingTemplate.shared, animated: false) { success, error in
@@ -1051,7 +1077,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          reloadRemoteContent()
          scheduleRefresh()
      }
-@@ -95,6 +412,10 @@
+@@ -95,6 +438,10 @@
          curatedTemplate = nil
          roamingTemplate = nil
          libraryTemplate = nil
@@ -1062,7 +1088,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func scheduleRefresh() {
-@@ -112,6 +433,21 @@
+@@ -112,6 +459,21 @@
          refreshRecommend()
          refreshLibrary()
          refreshNowPlaying()
@@ -1084,7 +1110,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func reloadRemoteContent() {
-@@ -146,14 +482,46 @@
+@@ -146,14 +508,46 @@
      }
  
      private func refreshNowPlaying() {
@@ -1133,7 +1159,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          var sections: [CPListSection] = []
  
          if let currentSong = player.currentSong {
-@@ -190,7 +558,29 @@
+@@ -190,7 +584,29 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -1164,7 +1190,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func updateRecommend(playlists: [Playlist], daily: [Song], topLists: [TopList]) {
-@@ -207,7 +597,7 @@
+@@ -207,7 +623,7 @@
                  self?.pushTrackList(title: "每日推荐", tracks: daily)
                  completion()
              }
@@ -1173,7 +1199,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          }
  
          if !playlists.isEmpty {
-@@ -230,14 +620,11 @@
+@@ -230,14 +646,11 @@
          }
  
          if sections.isEmpty {
@@ -1192,7 +1218,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func updateCurated(playlists: [Playlist]) {
-@@ -304,7 +691,7 @@
+@@ -304,7 +717,7 @@
  
          if sections.isEmpty {
              sections.append(CPListSection(items: [
@@ -1201,7 +1227,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              ]))
          }
          libraryTemplate.updateSections(sections)
-@@ -312,7 +699,7 @@
+@@ -312,7 +725,7 @@
  
      private func makePlaylistItem(_ playlist: Playlist) -> CPListItem {
          let detail = playlist.playCount > 0
@@ -1210,7 +1236,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -438,3 +825,52 @@
+@@ -438,3 +851,52 @@
      }
  
  }
@@ -11166,8 +11192,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.46"
-+        CURRENT_PROJECT_VERSION: "46"
++        MARKETING_VERSION: "0.0.47"
++        CURRENT_PROJECT_VERSION: "47"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
