@@ -1,3 +1,3 @@
-/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/FavoritesStore.swift:162:15: error: cannot find 'QishuiBridge' in scope
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/CarPlaySupport.swift:395:47: error: value of type 'CPTemplateApplicationScene' has no member 'coordinateSpace'
 ** BUILD FAILED **
 The following build commands failed:
