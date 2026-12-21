@@ -684,11 +684,12 @@ new file mode 100644
 diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 --- a/Sonicove/CarPlaySupport.swift
 +++ b/Sonicove/CarPlaySupport.swift
-@@ -1,20 +1,317 @@
+@@ -1,20 +1,319 @@
  import CarPlay
  import Combine
 +import Darwin
  import Foundation
++import ObjectiveC
  import UIKit
  
 +private let sonicoveCarPlayLogLock = NSLock()
@@ -984,6 +985,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        sonicoveInstallCrashLogger()
 +        sonicoveLogSelfEntitlementProbe()
 +        sonicoveCarPlayLog("delegate didConnect: begin main=\(Thread.isMainThread)")
++        SonicoveCarPlayCoordinator.shared.carScene = scene
 +        sonicoveCarPlayLog("gate probe: \(sonicoveCarPlayGateProbe(interfaceController))")
 +        sonicoveInstallCarPlayHooks()
 +        let shared = PlayerManager.shared
@@ -1002,7 +1004,13 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          SonicoveCarPlayCoordinator.shared.didDisconnect()
      }
  }
-@@ -29,6 +326,45 @@
+@@ -25,10 +324,85 @@
+ 
+     private weak var player: PlayerManager?
+     private weak var interfaceController: CPInterfaceController?
++    /// 车机场景：用来读车机屏尺寸（title 居中 / 平台行槽位数都要用）
++    weak var carScene: CPTemplateApplicationScene?
+     private var cancellables: Set<AnyCancellable> = []
      private var refreshScheduled = false
      private var contentTask: Task<Void, Never>?
      private var contentGeneration = 0
@@ -1035,6 +1043,40 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        return list.contains(currentPlatform) ? currentPlatform : (list.first ?? .netease)
 +    }
 +
++    // MARK: - 车机屏尺寸
++
++    /// 车机屏尺寸（pt）：读 CPTemplateApplicationScene 的参考 bounds（_referenceBounds → FBS scene settings.bounds），
++    /// UIScreen.screens 里拿不到车机屏（那两个是手机屏），所以必须走 scene。
++    private static func carReferenceBounds(of scene: CPTemplateApplicationScene) -> CGRect? {
++        let sel = NSSelectorFromString("_referenceBounds")
++        guard let cls: AnyClass = object_getClass(scene),
++              let method = class_getInstanceMethod(cls, sel) else { return nil }
++        typealias BoundsFn = @convention(c) (AnyObject, Selector) -> CGRect
++        let fn = unsafeBitCast(method_getImplementation(method), to: BoundsFn.self)
++        let rect = fn(scene, sel)
++        guard rect.width > 200, rect.width < 4000, rect.height > 100, rect.height < 3000 else { return nil }
++        return rect
++    }
++
++    private var carScreenWidth: CGFloat {
++        if let scene = carScene, let rect = Self.carReferenceBounds(of: scene) { return rect.width }
++        return UIScreen.screens.map { $0.bounds.width }.max() ?? UIScreen.main.bounds.width
++    }
++
++    /// 根列表顶部大标题「音乐」居中：CarPlay 的导航栏就是 UINavigationBar，大标题固定左对齐、无 API 可调。
++    /// 用全角空格（U+3000，一个字符 ≈ 一个字宽）在标题前面垫出左边距，把两个字推到屏幕正中。
++    /// 字宽/左边距按车机截图量得（1278pt 宽：标题 2 字宽 ≈ 80pt，标题左边距 ≈ 90pt，字号 ≈ 40pt）。
++    private func centeredRootTitle() -> String {
++        let width = carScreenWidth
++        let font: CGFloat = 40
++        let title = "音乐"
++        let titleWidth = CGFloat(title.count) * font
++        let leading = width * 0.0704
++        let pad = max(0, Int(((width - titleWidth) / 2 - leading) / font + 0.5))
++        sonicoveCarPlayLog("rootTitle: carWidth=\(Int(width)) pad=\(pad) titleWidth=\(Int(titleWidth)) leading=\(Int(leading))")
++        return String(repeating: "\u{3000}", count: pad) + title
++    }
++
 +    /// 车机端换平台：记住选择 → 重建根列表（平台选项高亮）→ 按新平台重新拉内容
 +    private func selectPlatform(_ provider: SearchProvider) {
 +        guard provider != effectivePlatform else { return }
@@ -1048,7 +1090,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
      private var recommendTemplate: CPListTemplate?
      private var curatedTemplate: CPListTemplate?
-@@ -37,6 +373,7 @@
+@@ -37,6 +411,7 @@
  
      private override init() {
          super.init()
@@ -1056,7 +1098,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      func configure(player: PlayerManager) {
-@@ -57,9 +394,11 @@
+@@ -57,9 +432,11 @@
      }
  
      func didConnect(interfaceController: CPInterfaceController) {
@@ -1066,11 +1108,11 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 -        let recommend = CPListTemplate(title: "推荐", sections: [])
 +        lastPlayerRefreshSignature = ""
 +
-+        let recommend = CPListTemplate(title: "音乐", sections: [])
++        let recommend = CPListTemplate(title: centeredRootTitle(), sections: [])
          recommend.tabImage = UIImage(systemName: "house")
          recommend.emptyViewTitleVariants = ["暂无推荐内容"]
  
-@@ -80,8 +419,36 @@
+@@ -80,8 +457,36 @@
          roamingTemplate = roaming
          libraryTemplate = library
  
@@ -1109,7 +1151,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          reloadRemoteContent()
          scheduleRefresh()
      }
-@@ -95,6 +462,11 @@
+@@ -95,6 +500,11 @@
          curatedTemplate = nil
          roamingTemplate = nil
          libraryTemplate = nil
@@ -1121,7 +1163,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func scheduleRefresh() {
-@@ -108,53 +480,306 @@
+@@ -108,53 +518,327 @@
      }
  
      private func refreshPlayerDrivenTemplates() {
@@ -1303,7 +1345,8 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +                self.scheduleRefresh()
 +            }
 +        }
-+        modeButton.isSelected = (mode != .sequential)
++        // 不要「选中」态（系统选中态会在按钮后面画一个白色胶囊）—— 模式看图标就知道
++        modeButton.isSelected = false
 +
 +        // 2) 收藏（当前歌曲）
 +        let heartSymbol = liked ? "heart.fill" : "heart"
@@ -1318,7 +1361,9 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +                }
 +            }
 +        }
-+        favoriteButton.isSelected = liked
++        // 收藏：CarPlay 会把自定义按钮图强制转成模板渲染（imageWithRenderingMode:template，颜色只剩系统白），
++        // 所以做不出红心；用「空心 heart → 实心 heart.fill」区分未收藏/已收藏。
++        favoriteButton.isSelected = false
 +
 +        // 3) 播放列表（当前队列）
 +        let queueButton = CPNowPlayingImageButton(image: buttonImage("list.bullet")) { [weak self] _ in
@@ -1345,20 +1390,35 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    }
 +
 +    private func buttonImage(_ symbol: String) -> UIImage {
-+        let config = UIImage.SymbolConfiguration(pointSize: 24, weight: .medium)
++        // 车机上按钮图按图片自身尺寸画，所以字号调大 → 图标跟着变大（原 24pt 偏小）
++        let config = UIImage.SymbolConfiguration(pointSize: 32, weight: .medium)
 +        return UIImage(systemName: symbol, withConfiguration: config) ?? UIImage()
 +    }
 +
-+    /// 平台行里的单个图标：品牌 logo + 平台短名（iOS 17.0 没有 imageTitles，自己画到图里），
-+    /// 当前选中的平台加白色圆角高亮框。文字用 paragraphStyle 居中（否则默认左对齐→错位）。
++    /// 平台名（车机图标下显示）：用户要的是「网易音乐」而不是网易云音乐
++    private func platformDisplayName(_ provider: SearchProvider) -> String {
++        switch provider {
++        case .netease: return "\u7f51\u6613\u97f3\u4e50"
++        default: return provider.rawValue
++        }
++    }
++
++    /// 平台行里的单个图标：品牌 logo + 平台名（iOS 17.0 没 imageTitles，自己画到图里）。
++    /// logo 与文字的整块在 95x95 瓦片里上下左右居中；选中的平台加白色圆角高亮框。
 +    private func platformRowImage(for provider: SearchProvider, selected: Bool) -> UIImage {
 +        let side: CGFloat = 95
++        let logoSide: CGFloat = 58
++        let fontSize: CGFloat = 13
++        let textHeight: CGFloat = 17
++        let gap: CGFloat = 2
 +        let size = CGSize(width: side, height: side)
 +        let renderer = UIGraphicsImageRenderer(size: size)
-+        let name = provider.rawValue.replacingOccurrences(of: "音乐", with: "")
++        let name = platformDisplayName(provider)
 +        return renderer.image { context in
++            let groupHeight = logoSide + gap + textHeight
++            let top = (side - groupHeight) / 2
 +            if selected {
-+                let frameRect = CGRect(x: 3, y: 2, width: side - 6, height: side - 4)
++                let frameRect = CGRect(x: 3, y: max(2, top - 5), width: side - 6, height: min(side - 4, groupHeight + 10))
 +                let path = UIBezierPath(roundedRect: frameRect, cornerRadius: 15)
 +                UIColor.white.withAlphaComponent(0.20).setFill()
 +                path.fill()
@@ -1366,25 +1426,24 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +                path.lineWidth = 2.5
 +                path.stroke()
 +            }
-+            let logoRect = CGRect(x: (side - 56) / 2, y: 7, width: 56, height: 56)
++            let logoRect = CGRect(x: (side - logoSide) / 2, y: top, width: logoSide, height: logoSide)
 +            if let brand = provider.brandImageName, let logo = UIImage(named: brand) {
 +                context.cgContext.saveGState()
 +                UIBezierPath(roundedRect: logoRect, cornerRadius: 13).addClip()
 +                logo.draw(in: logoRect)
 +                context.cgContext.restoreGState()
 +            } else if let symbol = UIImage(systemName: provider.icon)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
-+                let rect = CGRect(x: (side - 40) / 2, y: 15, width: 40, height: 40)
-+                symbol.draw(in: rect)
++                symbol.draw(in: logoRect.insetBy(dx: 9, dy: 9))
 +            }
 +            let paragraph = NSMutableParagraphStyle()
 +            paragraph.alignment = .center
 +            paragraph.lineBreakMode = .byTruncatingTail
 +            let attrs: [NSAttributedString.Key: Any] = [
-+                .font: UIFont.systemFont(ofSize: 12, weight: selected ? .bold : .medium),
++                .font: UIFont.systemFont(ofSize: fontSize, weight: selected ? .bold : .medium),
 +                .foregroundColor: selected ? UIColor.white : UIColor(white: 0.84, alpha: 1),
 +                .paragraphStyle: paragraph
 +            ]
-+            let textRect = CGRect(x: 1, y: side - 19, width: side - 2, height: 16)
++            let textRect = CGRect(x: 0, y: top + logoSide + gap, width: side, height: textHeight)
 +            (name as NSString).draw(in: textRect, withAttributes: attrs)
 +        }
 +    }
@@ -1402,24 +1461,28 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    /// 把真实图标挤到中间，同时图标大小仍由主机按个数自动算。
 +    private var platformRowSlots: [SearchProvider?] = []
 +
-+    /// 平台行：不再显示文字（text 留空），图标按用户顺序并排；返回 images 与槽位对应表。
++    /// 平台行：不显示行标题（text 留空），图标按用户顺序并排；返回 images 与槽位对应表。
 +    private func makePlatformRowImages() -> [UIImage] {
 +        let platforms = enabledPlatforms
 +        let selected = effectivePlatform
-+        var slots: [SearchProvider?] = platforms
-+        let carWidth = UIScreen.screens.map { $0.bounds.width }.max() ?? UIScreen.main.bounds.width
-+        // 主机公式：contentWidth = 卡片宽 - 24；maxCount = max(4, floor((contentWidth + 8) / 103))，上限 8 张图
-+        let estimatedContent = carWidth * 0.744 - 24
-+        let hostMax = max(4, Int((estimatedContent + 8) / 103))
-+        let target = min(8, max(platforms.count, hostMax))
-+        if target > platforms.count {
-+            let pad = target - platforms.count
-+            let leading = pad / 2
-+            let trailing = pad - leading
-+            slots = Array(repeating: nil, count: leading) + slots + Array(repeating: nil, count: trailing)
-+        }
++        let carWidth = carScreenWidth
++        // 主机公式（CPUIImageRowCell）：contentWidth = 卡片宽 − 24；基础槽位数 m0 = max(4, floor((contentWidth + 8) / 103))，
++        // 图标边长 = floor((contentWidth + 8) / n) − 8（最大 95）；若算出的总宽超了（fit > contentWidth − 12 − 边长），
++        // 主机就把 stack 拉满 contentWidth 并均分间距 → 只有这种时候才是真正左右均分的居中。
++        // 卡片宽实测 ≈ 车机屏宽 × 0.7516（1278pt 屏 → 卡片 ~962，contentWidth ~938 → m0 = 9）。
++        let contentWidth = carWidth * 0.7516 - 24
++        let m0 = max(4, Int((contentWidth + 8) / 103))
++        var slotCount = max(platforms.count, m0)
++        // 左右占位要一样多才对称居中 → 槽位总数与真实平台数同奇偶（多占一个槽也要同奇偶）
++        if (slotCount - platforms.count) % 2 != 0 { slotCount += 1 }
++        // 主机最多只会用到 m0+1 个槽（再多它只取 m0+1 个）
++        if slotCount > m0 + 1 { slotCount = m0 }
++        let pad = max(0, slotCount - platforms.count)
++        let leading = pad / 2
++        let trailing = pad - leading
++        let slots: [SearchProvider?] = Array(repeating: nil, count: leading) + platforms + Array(repeating: nil, count: trailing)
 +        platformRowSlots = slots
-+        sonicoveCarPlayLog("platform row: carWidth=\(Int(carWidth)) content≈\(Int(estimatedContent)) hostMax=\(hostMax) target=\(target) slots=\(slots.count) platforms=\(platforms.count)")
++        sonicoveCarPlayLog("platform row: carWidth=\(Int(carWidth)) content=\(Int(contentWidth)) m0=\(m0) slots=\(slots.count) platforms=\(platforms.count) pad=\(pad)")
 +        return slots.map { provider in
 +            if let provider {
 +                return platformRowImage(for: provider, selected: provider == selected)
@@ -1450,7 +1513,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
          if let currentSong = player.currentSong {
              let currentItem = makeTrackItem(
-@@ -190,24 +815,46 @@
+@@ -190,24 +874,46 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -1503,7 +1566,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          }
  
          if !playlists.isEmpty {
-@@ -215,37 +862,35 @@
+@@ -215,37 +921,35 @@
              sections.append(CPListSection(items: items, header: "推荐歌单", sectionIndexTitle: nil))
          }
  
@@ -1556,7 +1619,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
                  ])
              ])
              return
-@@ -253,20 +898,20 @@
+@@ -253,20 +957,20 @@
  
          let items = playlists.map { makePlaylistItem($0) }
          curatedTemplate.updateSections([
@@ -1581,7 +1644,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -283,6 +928,69 @@
+@@ -283,6 +987,69 @@
          ])
      }
  
@@ -1651,7 +1714,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func refreshLibrary() {
          guard let libraryTemplate, let player else { return }
          var sections: [CPListSection] = []
-@@ -304,7 +1012,7 @@
+@@ -304,7 +1071,7 @@
  
          if sections.isEmpty {
              sections.append(CPListSection(items: [
@@ -1660,7 +1723,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              ]))
          }
          libraryTemplate.updateSections(sections)
-@@ -312,7 +1020,7 @@
+@@ -312,7 +1079,7 @@
  
      private func makePlaylistItem(_ playlist: Playlist) -> CPListItem {
          let detail = playlist.playCount > 0
@@ -1669,7 +1732,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -356,69 +1064,53 @@
+@@ -356,69 +1123,53 @@
  
          Task { [weak self, weak template] in
              do {
@@ -1774,7 +1837,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          template.isUpNextButtonEnabled = false
          template.isAlbumArtistButtonEnabled = false
          interfaceController.pushTemplate(template, animated: true, completion: nil)
-@@ -430,11 +1122,65 @@
+@@ -430,11 +1181,65 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -3875,6 +3938,103 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
              }
          }
          .onLongPressGesture(minimumDuration: 0.45) {
+diff --git a/Sonicove/FavoritesStore.swift b/Sonicove/FavoritesStore.swift
+--- a/Sonicove/FavoritesStore.swift
++++ b/Sonicove/FavoritesStore.swift
+@@ -19,6 +19,9 @@
+     private let qqKey = "sonicove.fav.qq.v1"
+     private let kugouKey = "sonicove.fav.kugou.v1"
+     private let kugouOfficialKey = "sonicove.fav.kugou.official.v1"
++    /// 平台上没有「红心」写入接口时（酷狗）就把收藏放进这个歌单；账号下没有就新建
++    private let favoritePlaylistName = "\u97f3\u4e50\u6536\u85cf"
++    private let kugouFavoritePlaylistKey = "sonicove.fav.kugou.playlist.v1"
+ 
+     private init() {
+         qqFavoriteSongs = Self.loadSongs(qqKey)
+@@ -95,11 +98,80 @@
+         case .kugou:
+             let liked = !isLiked(song)
+             updateKugou(song, liked: liked)
+-            return true
+-        case .kuwo, .migu, .qishui:
++            await syncKugouFavorite(song, liked: liked)
++            return true
++        case .qishui:
+             let liked = !isLiked(song)
+             updateKugou(song, liked: liked)
+-            return true
++            await syncQishuiFavorite(song, liked: liked)
++            return true
++        case .kuwo, .migu:
++            let liked = !isLiked(song)
++            updateKugou(song, liked: liked)
++            return true
++        }
++    }
++
++    // MARK: - 平台账号收藏（对应平台的「我的」歌单 / 喜欢）
++
++    /// 酷狗：无红心接口，把收藏写进账号里的「音乐收藏」歌单（没有就新建一个）
++    private func syncKugouFavorite(_ song: Song, liked: Bool) async {
++        guard KugouMusicAuth.shared.isLoggedIn else {
++            SonicoveLogger.shared.log("酷狗收藏同步：未登录，只存本地：\(song.name)", level: .debug)
++            return
++        }
++        guard let hash = song.kugouHash?.trimmingCharacters(in: .whitespacesAndNewlines), !hash.isEmpty else {
++            SonicoveLogger.shared.log("酷狗收藏同步：缺 hash，只存本地：\(song.name)", level: .warn)
++            return
++        }
++        do {
++            var playlistID = try await kugouFavoritePlaylistID(forceRefresh: false)
++            var ok: Bool
++            if liked {
++                ok = try await KugouMusicAPI.shared.addToPlaylist(playlistID: playlistID, songs: [song])
++                if !ok {
++                    // 歌单可能被删/失效→重新找或新建后重试
++                    playlistID = try await kugouFavoritePlaylistID(forceRefresh: true)
++                    ok = try await KugouMusicAPI.shared.addToPlaylist(playlistID: playlistID, songs: [song])
++                }
++            } else {
++                ok = (try? await KugouMusicAPI.shared.removeFromPlaylist(playlistID: playlistID, songs: [song])) ?? false
++            }
++            SonicoveLogger.shared.log("酷狗收藏同步：\(song.name) liked=\(liked) playlist=\(playlistID) ok=\(ok)", level: ok ? .info : .warn)
++        } catch {
++            SonicoveLogger.shared.log("酷狗收藏同步失败：\(song.name) \(error.localizedDescription)", level: .warn)
++        }
++    }
++
++    /// 找「音乐收藏」歌单：有就用（缓存 id），没有就新建
++    private func kugouFavoritePlaylistID(forceRefresh: Bool) async throws -> Int {
++        if !forceRefresh, let cached = defaults.object(forKey: kugouFavoritePlaylistKey) as? Int, cached > 0 { return cached }
++        let playlists = try await KugouMusicAPI.shared.userPlaylists()
++        if let existing = playlists.first(where: { $0.name == favoritePlaylistName }) {
++            defaults.set(existing.id, forKey: kugouFavoritePlaylistKey)
++            return existing.id
++        }
++        let created = try await KugouMusicAPI.shared.createPlaylist(name: favoritePlaylistName)
++        defaults.set(created.id, forKey: kugouFavoritePlaylistKey)
++        SonicoveLogger.shared.log("酷狗收藏同步：新建酷狗歌单「\(favoritePlaylistName)」id=\(created.id)", level: .info)
++        return created.id
++    }
++
++    /// 汽水：官方接口写入「我喜欢」收藏
++    private func syncQishuiFavorite(_ song: Song, liked: Bool) async {
++        guard QishuiBridge.isLoggedIn else {
++            SonicoveLogger.shared.log("汽水收藏同步：未登录，只存本地：\(song.name)", level: .debug)
++            return
++        }
++        guard let trackID = song.qishuiTrackID, !trackID.isEmpty else {
++            SonicoveLogger.shared.log("汽水收藏同步：缺 trackID，只存本地：\(song.name)", level: .warn)
++            return
++        }
++        do {
++            try await QishuiMusicAPI.shared.setLiked(trackID: trackID, liked: liked)
++            SonicoveLogger.shared.log("汽水收藏同步：\(song.name) liked=\(liked)", level: .info)
++        } catch {
++            SonicoveLogger.shared.log("汽水收藏同步失败：\(song.name) \(error.localizedDescription)", level: .warn)
+         }
+     }
+ 
 diff --git a/Sonicove/KaraokeLyricText.swift b/Sonicove/KaraokeLyricText.swift
 --- a/Sonicove/KaraokeLyricText.swift
 +++ b/Sonicove/KaraokeLyricText.swift
@@ -11824,8 +11984,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.53"
-+        CURRENT_PROJECT_VERSION: "53"
++        MARKETING_VERSION: "0.0.54"
++        CURRENT_PROJECT_VERSION: "54"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
