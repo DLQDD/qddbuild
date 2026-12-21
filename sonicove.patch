@@ -1398,7 +1398,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    /// 平台名（车机图标下显示）：用户要的是「网易音乐」而不是网易云音乐
 +    private func platformDisplayName(_ provider: SearchProvider) -> String {
 +        switch provider {
-+        case .netease: return "\u7f51\u6613\u97f3\u4e50"
++        case .netease: return "\u{7f51}\u{6613}\u{97f3}\u{4e50}"
 +        default: return provider.rawValue
 +        }
 +    }
@@ -3946,7 +3946,7 @@ diff --git a/Sonicove/FavoritesStore.swift b/Sonicove/FavoritesStore.swift
      private let kugouKey = "sonicove.fav.kugou.v1"
      private let kugouOfficialKey = "sonicove.fav.kugou.official.v1"
 +    /// 平台上没有「红心」写入接口时（酷狗）就把收藏放进这个歌单；账号下没有就新建
-+    private let favoritePlaylistName = "\u97f3\u4e50\u6536\u85cf"
++    private let favoritePlaylistName = "\u{97f3}\u{4e50}\u{6536}\u{85cf}"
 +    private let kugouFavoritePlaylistKey = "sonicove.fav.kugou.playlist.v1"
  
      private init() {
