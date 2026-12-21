@@ -1004,7 +1004,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          SonicoveCarPlayCoordinator.shared.didDisconnect()
      }
  }
-@@ -25,10 +324,113 @@
+@@ -25,10 +324,114 @@
  
      private weak var player: PlayerManager?
      private weak var interfaceController: CPInterfaceController?
@@ -1076,7 +1076,8 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            if picked == 0, value >= 600, value <= 3000 { picked = value }
 +        }
 +        if let scene = carScene {
-+            consider("coordinateSpace", scene.coordinateSpace.bounds.width)
++            let uiScene: UIScene = scene
++            consider("coordinateSpace", uiScene.coordinateSpace.bounds.width)
 +            if let r = Self.privateRect(scene, "_referenceBounds") { consider("refBounds", r.width) }
 +            if let s = Self.privateObject(scene, "_screen") as? UIScreen { consider("_screen", s.bounds.width) }
 +            if let fbs = Self.privateObject(scene, "_FBSScene"),
@@ -1118,7 +1119,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
      private var recommendTemplate: CPListTemplate?
      private var curatedTemplate: CPListTemplate?
-@@ -37,6 +439,7 @@
+@@ -37,6 +440,7 @@
  
      private override init() {
          super.init()
@@ -1126,7 +1127,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      func configure(player: PlayerManager) {
-@@ -57,9 +460,12 @@
+@@ -57,9 +461,12 @@
      }
  
      func didConnect(interfaceController: CPInterfaceController) {
@@ -1141,7 +1142,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          recommend.tabImage = UIImage(systemName: "house")
          recommend.emptyViewTitleVariants = ["暂无推荐内容"]
  
-@@ -80,8 +486,36 @@
+@@ -80,8 +487,36 @@
          roamingTemplate = roaming
          libraryTemplate = library
  
@@ -1180,7 +1181,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          reloadRemoteContent()
          scheduleRefresh()
      }
-@@ -95,6 +529,12 @@
+@@ -95,6 +530,12 @@
          curatedTemplate = nil
          roamingTemplate = nil
          libraryTemplate = nil
@@ -1193,7 +1194,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func scheduleRefresh() {
-@@ -108,53 +548,364 @@
+@@ -108,53 +549,364 @@
      }
  
      private func refreshPlayerDrivenTemplates() {
@@ -1580,7 +1581,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
          if let currentSong = player.currentSong {
              let currentItem = makeTrackItem(
-@@ -190,24 +941,46 @@
+@@ -190,24 +942,46 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -1633,7 +1634,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          }
  
          if !playlists.isEmpty {
-@@ -215,37 +988,35 @@
+@@ -215,37 +989,35 @@
              sections.append(CPListSection(items: items, header: "推荐歌单", sectionIndexTitle: nil))
          }
  
@@ -1686,7 +1687,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
                  ])
              ])
              return
-@@ -253,20 +1024,20 @@
+@@ -253,20 +1025,20 @@
  
          let items = playlists.map { makePlaylistItem($0) }
          curatedTemplate.updateSections([
@@ -1711,7 +1712,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -283,6 +1054,69 @@
+@@ -283,6 +1055,69 @@
          ])
      }
  
@@ -1781,7 +1782,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func refreshLibrary() {
          guard let libraryTemplate, let player else { return }
          var sections: [CPListSection] = []
-@@ -304,7 +1138,7 @@
+@@ -304,7 +1139,7 @@
  
          if sections.isEmpty {
              sections.append(CPListSection(items: [
@@ -1790,7 +1791,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              ]))
          }
          libraryTemplate.updateSections(sections)
-@@ -312,7 +1146,7 @@
+@@ -312,7 +1147,7 @@
  
      private func makePlaylistItem(_ playlist: Playlist) -> CPListItem {
          let detail = playlist.playCount > 0
@@ -1799,7 +1800,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -356,69 +1190,53 @@
+@@ -356,69 +1191,53 @@
  
          Task { [weak self, weak template] in
              do {
@@ -1904,7 +1905,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          template.isUpNextButtonEnabled = false
          template.isAlbumArtistButtonEnabled = false
          interfaceController.pushTemplate(template, animated: true, completion: nil)
-@@ -430,11 +1248,65 @@
+@@ -430,11 +1249,65 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
