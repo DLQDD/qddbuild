@@ -684,7 +684,7 @@ new file mode 100644
 diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 --- a/Sonicove/CarPlaySupport.swift
 +++ b/Sonicove/CarPlaySupport.swift
-@@ -1,20 +1,174 @@
+@@ -1,20 +1,218 @@
  import CarPlay
  import Combine
 +import Darwin
@@ -715,7 +715,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    let vc = w.rootViewController.map { String(describing: type(of: $0)) } ?? "nil"
 +    let scenes = UIApplication.shared.connectedScenes.map { "\(type(of: $0)):\($0.activationState.rawValue)" }.joined(separator: ",")
 +    let screens = UIScreen.screens.map { "\(Int($0.bounds.width))x\(Int($0.bounds.height))" }.joined(separator: ",")
-+    return "window frame=\(w.frame) hidden=\(w.isHidden) level=\(w.windowLevel.rawValue) key=\(w.isKeyWindow) rootVC=\(vc) subviews=\(w.subviews.count) | screens=\(screens) | scenes=\(scenes)"
++    return "window frame=\(w.frame) hidden=\(w.isHidden) level=\(w.windowLevel.rawValue) key=\(w.isKeyWindow) rootVC=\(vc) subviews=\(w.subviews.count) hash=\(w.hashValue) | screens=\(screens) | scenes=\(scenes)"
 +}
 +
 +/// 车机屏幕渲染实验：CPWindow 在本 App 进程里。若 CarPlay 模板始终不呈现、窗口也没 rootViewController，
@@ -741,6 +741,49 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    window.rootViewController = vc
 +    window.makeKeyAndVisible()
 +    sonicoveCarPlayLog("window probe: set custom rootVC, hidden=\(window.isHidden) frame=\(window.frame)")
++}
++
++/// 车机外接屏自绘实验：不靠 CarPlay 模板，直接拿车机那块 UIScreen 建一个自己的 UIWindow 画内容。
++final class SonicoveCarScreenHost {
++    static let shared = SonicoveCarScreenHost()
++    private var window: UIWindow?
++    private var label: UILabel?
++
++    func attachIfPossible() -> String {
++        let screens = UIScreen.screens
++        guard let external = screens.first(where: { $0 !== UIScreen.main }) else {
++            return "no external screen (screens=\(screens.count))"
++        }
++        if let window {
++            window.frame = external.bounds
++            label?.text = "Sonicove CarPlay \(Int(external.bounds.width))x\(Int(external.bounds.height))"
++            return "window exists frame=\(window.frame) hidden=\(window.isHidden) hash=\(window.hashValue)"
++        }
++        let w = UIWindow(frame: external.bounds)
++        w.screen = external
++        let vc = UIViewController()
++        vc.view.backgroundColor = .black
++        let l = UILabel()
++        l.text = "Sonicove CarPlay \(Int(external.bounds.width))x\(Int(external.bounds.height))"
++        l.textColor = .white
++        l.font = UIFont.systemFont(ofSize: 28, weight: .semibold)
++        l.textAlignment = .center
++        l.numberOfLines = 0
++        l.translatesAutoresizingMaskIntoConstraints = false
++        vc.view.addSubview(l)
++        NSLayoutConstraint.activate([
++            l.centerXAnchor.constraint(equalTo: vc.view.centerXAnchor),
++            l.centerYAnchor.constraint(equalTo: vc.view.centerYAnchor),
++            l.leadingAnchor.constraint(greaterThanOrEqualTo: vc.view.leadingAnchor, constant: 16),
++            l.trailingAnchor.constraint(lessThanOrEqualTo: vc.view.trailingAnchor, constant: -16)
++        ])
++        w.rootViewController = vc
++        window = w
++        label = l
++        w.isHidden = false
++        w.makeKeyAndVisible()
++        return "new window frame=\(w.frame) hidden=\(w.isHidden) level=\(w.windowLevel.rawValue) key=\(w.isKeyWindow) hash=\(w.hashValue)"
++    }
 +}
 +
 +/// 未捕获异常（NSException）也写进 carplay-debug.log，方便定位一调用就挂的问题
@@ -839,6 +882,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        sonicoveCarPlayLog("delegate didConnect: begin main=\(Thread.isMainThread)")
 +        sonicoveCarPlayLog("window at connect: \(sonicoveCarPlayWindowSummary(scene))")
 +        sonicoveCarPlayWindowProbe(scene)
++        sonicoveCarPlayLog("car screen attach: \(SonicoveCarScreenHost.shared.attachIfPossible())")
 +        let shared = PlayerManager.shared
 +        sonicoveCarPlayLog("delegate didConnect: PlayerManager.shared ready song=\(shared.currentSong?.name ?? "-") queue=\(shared.queue.count)")
 +        SonicoveCarPlayCoordinator.shared.configure(player: shared)
@@ -859,7 +903,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          SonicoveCarPlayCoordinator.shared.didDisconnect()
      }
  }
-@@ -29,6 +183,12 @@
+@@ -29,6 +227,12 @@
      private var refreshScheduled = false
      private var contentTask: Task<Void, Never>?
      private var contentGeneration = 0
@@ -872,7 +916,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
      private var recommendTemplate: CPListTemplate?
      private var curatedTemplate: CPListTemplate?
-@@ -57,9 +217,10 @@
+@@ -57,9 +261,10 @@
      }
  
      func didConnect(interfaceController: CPInterfaceController) {
@@ -884,7 +928,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          recommend.tabImage = UIImage(systemName: "house")
          recommend.emptyViewTitleVariants = ["暂无推荐内容"]
  
-@@ -80,8 +241,39 @@
+@@ -80,8 +285,39 @@
          roamingTemplate = roaming
          libraryTemplate = library
  
@@ -926,7 +970,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          reloadRemoteContent()
          scheduleRefresh()
      }
-@@ -95,6 +287,10 @@
+@@ -95,6 +331,10 @@
          curatedTemplate = nil
          roamingTemplate = nil
          libraryTemplate = nil
@@ -937,7 +981,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func scheduleRefresh() {
-@@ -112,6 +308,21 @@
+@@ -112,6 +352,21 @@
          refreshRecommend()
          refreshLibrary()
          refreshNowPlaying()
@@ -959,7 +1003,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func reloadRemoteContent() {
-@@ -146,14 +357,46 @@
+@@ -146,14 +401,46 @@
      }
  
      private func refreshNowPlaying() {
@@ -1008,7 +1052,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          var sections: [CPListSection] = []
  
          if let currentSong = player.currentSong {
-@@ -190,7 +433,29 @@
+@@ -190,7 +477,29 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -1039,7 +1083,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func updateRecommend(playlists: [Playlist], daily: [Song], topLists: [TopList]) {
-@@ -207,7 +472,7 @@
+@@ -207,7 +516,7 @@
                  self?.pushTrackList(title: "每日推荐", tracks: daily)
                  completion()
              }
@@ -1048,7 +1092,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          }
  
          if !playlists.isEmpty {
-@@ -230,14 +495,11 @@
+@@ -230,14 +539,11 @@
          }
  
          if sections.isEmpty {
@@ -1067,7 +1111,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func updateCurated(playlists: [Playlist]) {
-@@ -304,7 +566,7 @@
+@@ -304,7 +610,7 @@
  
          if sections.isEmpty {
              sections.append(CPListSection(items: [
@@ -1076,7 +1120,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              ]))
          }
          libraryTemplate.updateSections(sections)
-@@ -312,7 +574,7 @@
+@@ -312,7 +618,7 @@
  
      private func makePlaylistItem(_ playlist: Playlist) -> CPListItem {
          let detail = playlist.playCount > 0
@@ -10988,8 +11032,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.43"
-+        CURRENT_PROJECT_VERSION: "43"
++        MARKETING_VERSION: "0.0.44"
++        CURRENT_PROJECT_VERSION: "44"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
