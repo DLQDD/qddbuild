@@ -105,6 +105,10 @@ jobs:
           <dict>
             <key>com.apple.developer.carplay-audio</key>
             <true/>
+            <key>application-identifier</key>
+            <string>ABCDE12345.com.music.app</string>
+            <key>com.apple.developer.team-identifier</key>
+            <string>ABCDE12345</string>
             <key>get-task-allow</key>
             <true/>
             <key>platform-application</key>
