@@ -1114,7 +1114,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          SonicoveCarPlayCoordinator.shared.didDisconnect()
      }
  }
-@@ -25,10 +434,117 @@
+@@ -25,10 +434,123 @@
  
      private weak var player: PlayerManager?
      private weak var interfaceController: CPInterfaceController?
@@ -1213,10 +1213,16 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    /// 用全角空格（U+3000，1 个字符 = 1 个字宽）在标题前垫出左边距，把两个字推到屏幕正中。
 +    /// 字号/左边距按车机截图量得（1278pt 宽屏：字宽 ≈ 42pt，标题左边距 ≈ 90pt）。
 +    private func centeredRootTitle() -> String {
-+        // 标题居中改由导航项 titleView 实现（sonicoveCenterRootTitle），这里返回干净的「音乐」
-+        _ = carScreenWidth
-+        sonicoveCarPlayLog("rootTitle: plain 音乐, centering via titleView")
-+        return "音乐"
++        // 日志已证实：车机模板由系统另一个进程渲染（本进程只有 1 个空 window、0 个 UINavigationBar）→ 视图层改不了标题。
++        // 只能在模板数据层做：全角空格 U+3000 垫前导实测无效（应该被宿主当空白 trim 了），
++        // 改用不是空白的隐形宽字符「Hangul Filler」U+3164（韩文字体里是空白，宽 1em，不属 whitespace）垫左边距。
++        let width = carScreenWidth
++        let font: CGFloat = 42
++        let leading = width * 0.0704
++        // 「音乐」占 2 个字宽，其中心 = leading + (pad + 1) * font → 令其等于 width / 2
++        let pad = max(0, Int((width / 2 - leading) / font - 1 + 0.5))
++        sonicoveCarPlayLog("rootTitle: filler U+3164 pad=\(pad) carWidth=\(Int(width)) font=\(Int(font)) leading=\(Int(leading))")
++        return String(repeating: "\u{3164}", count: pad) + "音乐"
 +    }
 +
 +    /// 车机端换平台：记住选择 → 重建根列表（平台选项高亮）→ 按新平台重新拉内容
@@ -1232,7 +1238,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
      private var recommendTemplate: CPListTemplate?
      private var curatedTemplate: CPListTemplate?
-@@ -37,6 +553,7 @@
+@@ -37,6 +559,7 @@
  
      private override init() {
          super.init()
@@ -1240,7 +1246,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      func configure(player: PlayerManager) {
-@@ -57,9 +574,12 @@
+@@ -57,9 +580,12 @@
      }
  
      func didConnect(interfaceController: CPInterfaceController) {
@@ -1255,7 +1261,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          recommend.tabImage = UIImage(systemName: "house")
          recommend.emptyViewTitleVariants = ["暂无推荐内容"]
  
-@@ -80,8 +600,43 @@
+@@ -80,8 +606,37 @@
          roamingTemplate = roaming
          libraryTemplate = library
  
@@ -1277,13 +1283,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            self?.rootCompletionFired = true
 +            sonicoveCarPlayLog("setRootTemplate completion success=\(success) error=\(String(describing: error))")
 +        }
-+        // 根标题居中：导航栏默认左对齐大标题，等界面成形后把导航项换成居中 titleView（多试几次）
-+        for delay in [0.6, 1.6, 3.0, 5.0] {
-+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-+                guard let self else { return }
-+                sonicoveCenterRootTitle(scene: self.carScene)
-+            }
-+        }
++        // 日志显示本进程里只有 1 个空 window、0 个 UINavigationBar（车机界面是系统另一进程渲染的）→ 视图层 titleView 方案无效，不再尝试
 +        sonicoveCarPlayLog("after setRootTemplate: rootTemplate=\(type(of: interfaceController.rootTemplate)) templates=\(interfaceController.templates.count)")
 +        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
 +            guard let self, let controller = self.interfaceController else { return }
@@ -12158,8 +12158,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.57"
-+        CURRENT_PROJECT_VERSION: "57"
++        MARKETING_VERSION: "0.0.58"
++        CURRENT_PROJECT_VERSION: "58"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
