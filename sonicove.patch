@@ -1006,7 +1006,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private var refreshScheduled = false
      private var contentTask: Task<Void, Never>?
      private var contentGeneration = 0
-+    private var nowPlayingButtonMode: PlayMode?
++    private var nowPlayingButtonMode: String = ""
 +    /// 根列表内容：播放器部分 / 网络推荐部分，两侧独立更新，互不覆盖
 +    private var playerSections: [CPListSection] = []
 +    private var remoteSections: [CPListSection] = []
@@ -1113,7 +1113,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          curatedTemplate = nil
          roamingTemplate = nil
          libraryTemplate = nil
-+        nowPlayingButtonMode = nil
++        nowPlayingButtonMode = ""
 +        playerSections = []
 +        remoteSections = []
 +        lastRootLogSignature = ""
@@ -1121,7 +1121,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func scheduleRefresh() {
-@@ -108,53 +480,285 @@
+@@ -108,53 +480,306 @@
      }
  
      private func refreshPlayerDrivenTemplates() {
@@ -1277,55 +1277,74 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        refreshNowPlayingButtons(template, player: player)
 +    }
 +
-+    /// CarPlay 全屏播放页上的随机 / 循环按钮（对应系统 CPNowPlayingShuffleButton / 自定义图片按钮）
++    /// CarPlay 全屏播放页底部三个自定义按钮：播放模式（单键循环）/ 收藏 / 播放列表
 +    private func refreshNowPlayingButtons(_ template: CPNowPlayingTemplate, player: PlayerManager) {
-+        guard nowPlayingButtonMode != player.playMode else { return }
-+        nowPlayingButtonMode = player.playMode
++        let song = player.currentSong
++        let liked = FavoritesStore.shared.isLiked(song)
++        let signature = "\(player.playMode.rawValue)|\(song?.identityKey ?? "-")|\(liked)"
++        guard signature != nowPlayingButtonMode else { return }
++        nowPlayingButtonMode = signature
 +        let mode = player.playMode
-+        sonicoveCarPlayLog("refreshNowPlayingButtons: mode=\(mode.rawValue)")
-+        let shuffle = CPNowPlayingShuffleButton { [weak self] _ in
-+            DispatchQueue.main.async {
-+                guard let self, let player = self.player else { return }
-+                let next: PlayMode = player.playMode == .shuffle ? .sequential : .shuffle
-+                sonicoveCarPlayLog("carplay shuffle button: \(player.playMode.rawValue) -> \(next.rawValue)")
-+                player.setPlayMode(next)
-+                self.nowPlayingButtonMode = nil
-+                self.scheduleRefresh()
-+            }
-+        }
-+        shuffle.isSelected = (mode == .shuffle)
-+        // 循环按钮用自定义图片按钮：系统的 CPNowPlayingRepeatButton 只有「开/关」两态，
-+        // 分不出列表循环和单曲循环，所以图标直接按当前模式画（顺序→箭头 / 列表循环→repeat / 单曲循环→repeat.1）
-+        let repeatImage = repeatModeImage(for: mode)
-+        let repeatButton = CPNowPlayingImageButton(image: repeatImage) { [weak self] _ in
++        sonicoveCarPlayLog("refreshNowPlayingButtons: mode=\(mode.rawValue) liked=\(liked)")
++
++        // 1) 播放模式：一个按钮循环 顺序播放 → 随机 → 单曲循环 → 列表循环，图标跟着变
++        let modeButton = CPNowPlayingImageButton(image: modeButtonImage(for: mode)) { [weak self] _ in
 +            DispatchQueue.main.async {
 +                guard let self, let player = self.player else { return }
 +                let next: PlayMode
 +                switch player.playMode {
-+                case .sequential: next = .repeatAll
-+                case .repeatAll: next = .repeatOne
-+                case .repeatOne: next = .sequential
-+                case .shuffle: next = .repeatAll
++                case .sequential: next = .shuffle
++                case .shuffle: next = .repeatOne
++                case .repeatOne: next = .repeatAll
++                case .repeatAll: next = .sequential
 +                }
-+                sonicoveCarPlayLog("carplay repeat button: \(player.playMode.rawValue) -> \(next.rawValue)")
++                sonicoveCarPlayLog("carplay mode button: \(player.playMode.rawValue) -> \(next.rawValue)")
 +                player.setPlayMode(next)
-+                self.nowPlayingButtonMode = nil
 +                self.scheduleRefresh()
 +            }
 +        }
-+        repeatButton.isSelected = (mode != .sequential)
-+        template.updateNowPlayingButtons([shuffle, repeatButton])
-+        sonicoveCarPlayLog("refreshNowPlayingButtons: buttons updated")
++        modeButton.isSelected = (mode != .sequential)
++
++        // 2) 收藏（当前歌曲）
++        let heartSymbol = liked ? "heart.fill" : "heart"
++        let favoriteButton = CPNowPlayingImageButton(image: buttonImage(heartSymbol)) { [weak self] _ in
++            DispatchQueue.main.async {
++                guard let self, let player = self.player, let song = player.currentSong else { return }
++                Task { @MainActor in
++                    let ok = await FavoritesStore.shared.toggle(song)
++                    let nowLiked = FavoritesStore.shared.isLiked(song)
++                    sonicoveCarPlayLog("carplay favorite button: \(song.name) liked=\(nowLiked) ok=\(ok)")
++                    self.refreshNowPlaying()
++                }
++            }
++        }
++        favoriteButton.isSelected = liked
++
++        // 3) 播放列表（当前队列）
++        let queueButton = CPNowPlayingImageButton(image: buttonImage("list.bullet")) { [weak self] _ in
++            DispatchQueue.main.async {
++                guard let self, let player = self.player else { return }
++                sonicoveCarPlayLog("carplay queue button: items=\(player.queue.count)")
++                self.pushTrackList(title: "播放队列", tracks: player.queue)
++            }
++        }
++
++        template.updateNowPlayingButtons([modeButton, favoriteButton, queueButton])
++        sonicoveCarPlayLog("refreshNowPlayingButtons: buttons updated count=3")
 +    }
 +
-+    private func repeatModeImage(for mode: PlayMode) -> UIImage {
++    private func modeButtonImage(for mode: PlayMode) -> UIImage {
 +        let symbol: String
 +        switch mode {
 +        case .sequential: symbol = "arrow.right"
-+        case .repeatAll: symbol = "repeat"
++        case .shuffle: symbol = "shuffle"
 +        case .repeatOne: symbol = "repeat.1"
-+        case .shuffle: symbol = "repeat"
++        case .repeatAll: symbol = "repeat"
 +        }
++        return buttonImage(symbol)
++    }
++
++    private func buttonImage(_ symbol: String) -> UIImage {
 +        let config = UIImage.SymbolConfiguration(pointSize: 24, weight: .medium)
 +        return UIImage(systemName: symbol, withConfiguration: config) ?? UIImage()
 +    }
@@ -1383,6 +1402,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    /// 把真实图标挤到中间，同时图标大小仍由主机按个数自动算。
 +    private var platformRowSlots: [SearchProvider?] = []
 +
++    /// 平台行：不再显示文字（text 留空），图标按用户顺序并排；返回 images 与槽位对应表。
 +    private func makePlatformRowImages() -> [UIImage] {
 +        let platforms = enabledPlatforms
 +        let selected = effectivePlatform
@@ -1399,6 +1419,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            slots = Array(repeating: nil, count: leading) + slots + Array(repeating: nil, count: trailing)
 +        }
 +        platformRowSlots = slots
++        sonicoveCarPlayLog("platform row: carWidth=\(Int(carWidth)) content≈\(Int(estimatedContent)) hostMax=\(hostMax) target=\(target) slots=\(slots.count) platforms=\(platforms.count)")
 +        return slots.map { provider in
 +            if let provider {
 +                return platformRowImage(for: provider, selected: provider == selected)
@@ -1418,7 +1439,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        let platform = effectivePlatform
 +        let platformImages = makePlatformRowImages()
 +        let slots = platformRowSlots
-+        let platformRow = CPListImageRowItem(text: "平台", images: platformImages)
++        let platformRow = CPListImageRowItem(text: "", images: platformImages)
 +        platformRow.listImageRowHandler = { [weak self] _, index, completion in
 +            if let self, index >= 0, index < slots.count, let provider = slots[index] {
 +                self.selectPlatform(provider)
@@ -1429,7 +1450,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
          if let currentSong = player.currentSong {
              let currentItem = makeTrackItem(
-@@ -190,24 +794,46 @@
+@@ -190,24 +815,46 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -1482,7 +1503,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          }
  
          if !playlists.isEmpty {
-@@ -215,37 +841,35 @@
+@@ -215,37 +862,35 @@
              sections.append(CPListSection(items: items, header: "推荐歌单", sectionIndexTitle: nil))
          }
  
@@ -1535,7 +1556,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
                  ])
              ])
              return
-@@ -253,20 +877,20 @@
+@@ -253,20 +898,20 @@
  
          let items = playlists.map { makePlaylistItem($0) }
          curatedTemplate.updateSections([
@@ -1560,7 +1581,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -283,6 +907,69 @@
+@@ -283,6 +928,69 @@
          ])
      }
  
@@ -1630,7 +1651,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func refreshLibrary() {
          guard let libraryTemplate, let player else { return }
          var sections: [CPListSection] = []
-@@ -304,7 +991,7 @@
+@@ -304,7 +1012,7 @@
  
          if sections.isEmpty {
              sections.append(CPListSection(items: [
@@ -1639,7 +1660,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              ]))
          }
          libraryTemplate.updateSections(sections)
-@@ -312,7 +999,7 @@
+@@ -312,7 +1020,7 @@
  
      private func makePlaylistItem(_ playlist: Playlist) -> CPListItem {
          let detail = playlist.playCount > 0
@@ -1648,7 +1669,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -356,69 +1043,53 @@
+@@ -356,69 +1064,53 @@
  
          Task { [weak self, weak template] in
              do {
@@ -1753,7 +1774,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          template.isUpNextButtonEnabled = false
          template.isAlbumArtistButtonEnabled = false
          interfaceController.pushTemplate(template, animated: true, completion: nil)
-@@ -430,11 +1101,65 @@
+@@ -430,11 +1122,65 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -11803,8 +11824,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.52"
-+        CURRENT_PROJECT_VERSION: "52"
++        MARKETING_VERSION: "0.0.53"
++        CURRENT_PROJECT_VERSION: "53"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
