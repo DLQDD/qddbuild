@@ -2015,7 +2015,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func pushPlaylistDetail(_ playlist: Playlist) {
          guard let interfaceController else { return }
          let template = CPListTemplate(title: playlist.name, sections: [])
-@@ -356,73 +1260,389 @@
+@@ -356,73 +1260,393 @@
  
          Task { [weak self, weak template] in
              do {
@@ -2187,9 +2187,13 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        case .kugou:
 +            words = await KugouMusicAPI.shared.hotWords()
 +        case .kuwo, .migu, .qishui:
-+            if let source = platform.songSource {
-+                words = (try? await AdditionalCatalogSearchAPI.hotKeywords(for: source)) ?? []
++            let source: SongSource
++            switch platform {
++            case .kuwo: source = .kuwo
++            case .migu: source = .migu
++            default: source = .qishui
 +            }
++            words = (try? await AdditionalCatalogSearchAPI.hotKeywords(for: source)) ?? []
 +        }
 +        var seen = Set<String>()
 +        return words.filter { word in
@@ -2457,7 +2461,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
      private func setArtwork(for item: CPListItem, url: URL?) {
          guard let url else { return }
-@@ -430,11 +1650,66 @@
+@@ -430,11 +1654,66 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
