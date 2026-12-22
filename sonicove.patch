@@ -1186,7 +1186,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func scheduleRefresh() {
-@@ -108,53 +541,297 @@
+@@ -108,53 +541,305 @@
      }
  
      private func refreshPlayerDrivenTemplates() {
@@ -1375,9 +1375,10 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        // 不要「选中」态（系统选中态会在按钮后面画一个白色胶囊）—— 模式看图标就知道
 +        modeButton.isSelected = false
 +
-+        // 2) 收藏（当前歌曲）
++        // 2) 收藏（当前歌曲）：已收藏 = 红色填满的实心红心，未收藏 = 白色空心（0.0.72）
 +        let heartSymbol = liked ? "heart.fill" : "heart"
-+        let favoriteButton = CPNowPlayingImageButton(image: buttonImage(heartSymbol)) { [weak self] _ in
++        let heartColor: UIColor = liked ? UIColor(red: 1.0, green: 0.23, blue: 0.19, alpha: 1) : .white
++        let favoriteButton = CPNowPlayingImageButton(image: buttonImage(heartSymbol, color: heartColor)) { [weak self] _ in
 +            DispatchQueue.main.async {
 +                guard let self, let player = self.player, let song = player.currentSong else { return }
 +                Task { @MainActor in
@@ -1388,8 +1389,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +                }
 +            }
 +        }
-+        // 收藏：CarPlay 会把自定义按钮图强制转成模板渲染（颜色只剩系统白），做不出红心；
-+        // 用空心 heart / 实心 heart.fill 区分未收藏 / 已收藏。
++        // 收藏：已收藏用红色填满的 heart.fill，未收藏用白色 heart；不设 isSelected（选中态会多画白色胶囊）。
 +        favoriteButton.isSelected = false
 +
 +        // 3) 播放列表（当前队列）
@@ -1397,7 +1397,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            DispatchQueue.main.async {
 +                guard let self, let player = self.player else { return }
 +                sonicoveCarPlayLog("carplay queue button: items=\(player.queue.count)")
-+                self.pushTrackList(title: "播放队列", tracks: player.queue)
++                self.pushTrackList(title: "播放队列", tracks: player.queue, startAt: player.currentSong)
 +            }
 +        }
 +
@@ -1419,19 +1419,27 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    /// 车机会把 CPNowPlayingImageButton 的图强制缩到 20x20（CPImageSet 的 treatmentBlock = CPImageByScalingImageToSize(image, 20, 20)），
 +    /// 所以单靠调大 symbol 字号没用；要让图标看起来大，只能先把 SF Symbol 四周的透明边裁掉、
 +    /// 让字形填满整个画布，再交给系统缩到 20x20（= 字形长边 20pt，比原来的 ~14pt 大一圈）。
-+    private func buttonImage(_ symbol: String) -> UIImage {
++    private func buttonImage(_ symbol: String, color: UIColor = .white) -> UIImage {
 +        let config = UIImage.SymbolConfiguration(pointSize: 72, weight: .semibold)
 +        guard let base = UIImage(systemName: symbol, withConfiguration: config)?.cgImage else { return UIImage() }
 +        let trimmed = sonicoveTrimTransparent(base) ?? base
 +        let side: CGFloat = 60
-+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
-+        return renderer.image { _ in
-+            let ink = UIImage(cgImage: trimmed)
-+            let w0 = max(1, ink.size.width), h0 = max(1, ink.size.height)
-+            let scale = min(side / w0, side / h0)
-+            let w = w0 * scale, h = h0 * scale
++        let size = CGSize(width: side, height: side)
++        let ink = UIImage(cgImage: trimmed)
++        let w0 = max(1, ink.size.width), h0 = max(1, ink.size.height)
++        let scale = min(side / w0, side / h0)
++        let w = w0 * scale, h = h0 * scale
++        // 0.0.72：先把字形画成蒙版，再用指定颜色填满（收藏后的红心 = 红色填满），并标 alwaysOriginal。
++        // 车机若按原色绘制就是红心；若仍强制模板白染，也只是退回原来的白色图标，其它按钮不受影响。
++        let mask = UIGraphicsImageRenderer(size: size).image { _ in
 +            ink.draw(in: CGRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
 +        }
++        let colored = UIGraphicsImageRenderer(size: size).image { ctx in
++            color.setFill()
++            ctx.fill(CGRect(origin: .zero, size: size))
++            mask.draw(at: .zero, blendMode: .destinationIn, alpha: 1)
++        }
++        return colored.withRenderingMode(.alwaysOriginal)
 +    }
 +
 +    /// 裁掉图片四周全透明像素（返回墨迹包围盒）
@@ -1509,7 +1517,16 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
          if let currentSong = player.currentSong {
              let currentItem = makeTrackItem(
-@@ -190,24 +867,46 @@
+@@ -175,7 +860,7 @@
+         )
+         queueItem.setImage(UIImage(systemName: "list.bullet"))
+         queueItem.handler = { [weak self] _, completion in
+-            self?.pushTrackList(title: "播放队列", tracks: player.queue)
++            self?.pushTrackList(title: "播放队列", tracks: player.queue, startAt: player.currentSong)
+             completion()
+         }
+ 
+@@ -190,24 +875,46 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -1562,7 +1579,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          }
  
          if !playlists.isEmpty {
-@@ -215,37 +914,35 @@
+@@ -215,37 +922,35 @@
              sections.append(CPListSection(items: items, header: "推荐歌单", sectionIndexTitle: nil))
          }
  
@@ -1615,7 +1632,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
                  ])
              ])
              return
-@@ -253,20 +950,20 @@
+@@ -253,20 +958,20 @@
  
          let items = playlists.map { makePlaylistItem($0) }
          curatedTemplate.updateSections([
@@ -1640,7 +1657,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -283,8 +980,75 @@
+@@ -283,8 +988,75 @@
          ])
      }
  
@@ -1716,7 +1733,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          var sections: [CPListSection] = []
  
          if !player.queue.isEmpty {
-@@ -304,7 +1068,7 @@
+@@ -304,7 +1076,7 @@
  
          if sections.isEmpty {
              sections.append(CPListSection(items: [
@@ -1725,7 +1742,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              ]))
          }
          libraryTemplate.updateSections(sections)
-@@ -312,7 +1076,7 @@
+@@ -312,7 +1084,7 @@
  
      private func makePlaylistItem(_ playlist: Playlist) -> CPListItem {
          let detail = playlist.playCount > 0
@@ -1734,7 +1751,52 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -356,72 +1120,73 @@
+@@ -324,8 +1096,8 @@
+         return item
+     }
+ 
+-    private func makeTrackItem(_ song: Song, tracks: [Song], startIndex: Int) -> CPListItem {
+-        let item = CPListItem(text: song.name, detailText: song.artists)
++    private func makeTrackItem(_ song: Song, tracks: [Song], startIndex: Int, isCurrent: Bool = false) -> CPListItem {
++        let item = CPListItem(text: song.name, detailText: isCurrent ? "正在播放 · \(song.artists)" : song.artists)
+         item.accessoryType = .none
+         setArtwork(for: item, url: CustomSongCoverStore.shared.url(for: song) ?? song.coverURL)
+         item.handler = { [weak self] _, completion in
+@@ -336,16 +1108,30 @@
+         return item
+     }
+ 
+-    private func pushTrackList(title: String, tracks: [Song]) {
++    /// 0.0.72：用户要「点播放列表后定位到当前播放的歌曲」。CPListTemplate 没有滚动/定位 API，
++    /// 只能在数据层重排：把当前播放的歌转到第一行（其余按原队列顺序顺延），并在 detailText 标「正在播放」。
++    /// 点任意一行播放时仍用原始 tracks + 原始下标，不改变实际的下一首顺序。
++    private func pushTrackList(title: String, tracks: [Song], startAt song: Song? = nil) {
+         guard let interfaceController, !tracks.isEmpty else { return }
+         let template = CPListTemplate(title: title, sections: [])
+-        let items = tracks.enumerated().map { index, song in
+-            makeTrackItem(song, tracks: tracks, startIndex: index)
++        var order: [(index: Int, song: Song)] = tracks.enumerated().map { ($0.offset, $0.element) }
++        var currentIndex: Int?
++        if let song, let idx = tracks.firstIndex(of: song) {
++            currentIndex = idx
++            if idx > 0 {
++                order = Array(order[idx...]) + Array(order[..<idx])
++            }
++        }
++        let items = order.map { index, track in
++            makeTrackItem(track, tracks: tracks, startIndex: index, isCurrent: index == currentIndex)
+         }
+         template.updateSections([
+             CPListSection(items: items, header: "\(tracks.count) 首", sectionIndexTitle: nil)
+         ])
+         interfaceController.pushTemplate(template, animated: true, completion: nil)
++        if let currentIndex {
++            sonicoveCarPlayLog("track list: '\(title)' items=\(items.count) currentAt=\(currentIndex) → row0")
++        }
+     }
+ 
+     private func pushPlaylistDetail(_ playlist: Playlist) {
+@@ -356,72 +1142,73 @@
  
          Task { [weak self, weak template] in
              do {
@@ -1860,7 +1922,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func setArtwork(for item: CPListItem, url: URL?) {
-@@ -430,11 +1195,66 @@
+@@ -430,11 +1217,66 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -12017,8 +12079,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.71"
-+        CURRENT_PROJECT_VERSION: "71"
++        MARKETING_VERSION: "0.0.72"
++        CURRENT_PROJECT_VERSION: "72"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
