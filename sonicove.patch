@@ -1806,7 +1806,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        curatedItem.accessoryType = .disclosureIndicator
 +        curatedItem.handler = { [weak self] _, completion in
 +            if let self, let template = self.curatedTemplate {
-+                self.interfaceController?.pushTemplate(template, animated: true, completion: nil)
++                self.pushOrPop(to: template)
 +            }
 +            completion()
 +        }
@@ -1815,7 +1815,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        roamingItem.accessoryType = .disclosureIndicator
 +        roamingItem.handler = { [weak self] _, completion in
 +            if let self, let template = self.roamingTemplate {
-+                self.interfaceController?.pushTemplate(template, animated: true, completion: nil)
++                self.pushOrPop(to: template)
 +            }
 +            completion()
 +        }
@@ -2011,7 +2011,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -356,69 +1402,53 @@
+@@ -356,72 +1402,73 @@
  
          Task { [weak self, weak template] in
              do {
@@ -2050,20 +2050,6 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 -    }
 -
 -    private func loadTopList(_ topList: TopList) {
--        guard let interfaceController else { return }
--        let template = CPListTemplate(title: topList.name, sections: [])
--        template.emptyViewTitleVariants = ["正在加载排行榜"]
--        interfaceController.pushTemplate(template, animated: true, completion: nil)
--
--        Task { [weak self, weak template] in
--            do {
--                let songs = try await NetEaseAPI.shared.playlistTracks(id: topList.id)
--                await MainActor.run {
--                    let items = songs.enumerated().map { index, song in
--                        self?.makeTrackItem(song, tracks: songs, startIndex: index)
--                    }.compactMap { $0 }
--                    template?.updateSections([
--                        CPListSection(items: items, header: "\(songs.count) 首", sectionIndexTitle: nil)
 +                    return
 +                }
 +                let items = songs.enumerated().map { index, song in
@@ -2076,17 +2062,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +                template?.updateSections([
 +                    CPListSection(items: [
 +                        CPListItem(text: "歌单加载失败", detailText: "请稍后重试")
-                     ])
--                }
--            } catch {
--                await MainActor.run {
--                    template?.updateSections([
--                        CPListSection(items: [
--                            CPListItem(text: "排行榜加载失败", detailText: "请稍后重试")
--                        ])
--                    ])
--                }
--            }
++                    ])
 +                ])
 +            }
 +        }
@@ -2106,6 +2082,44 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            return try await AdditionalCatalogSearchAPI.playlistSongs(source: playlist.source, id: playlist.id)
 +        case .netease:
 +            return try await NetEaseAPI.shared.playlistTracks(id: playlist.id)
++        }
++    }
++
++    /// 同一个模板实例已在导航栈里时再 push 会抛 NSGenericException（闪退）：「Pushing the same template instance more than once is not supported.」
++    /// → 已在栈里就 popToTemplate 回到它（如已在栈顶则什么也不做）。
++    private func pushOrPop(to template: CPTemplate) {
+         guard let interfaceController else { return }
+-        let template = CPListTemplate(title: topList.name, sections: [])
+-        template.emptyViewTitleVariants = ["正在加载排行榜"]
+-        interfaceController.pushTemplate(template, animated: true, completion: nil)
+-
+-        Task { [weak self, weak template] in
+-            do {
+-                let songs = try await NetEaseAPI.shared.playlistTracks(id: topList.id)
+-                await MainActor.run {
+-                    let items = songs.enumerated().map { index, song in
+-                        self?.makeTrackItem(song, tracks: songs, startIndex: index)
+-                    }.compactMap { $0 }
+-                    template?.updateSections([
+-                        CPListSection(items: items, header: "\(songs.count) 首", sectionIndexTitle: nil)
+-                    ])
+-                }
+-            } catch {
+-                await MainActor.run {
+-                    template?.updateSections([
+-                        CPListSection(items: [
+-                            CPListItem(text: "排行榜加载失败", detailText: "请稍后重试")
+-                        ])
+-                    ])
+-                }
+-            }
++        if interfaceController.templates.contains(where: { $0 === template }) {
++            if interfaceController.topTemplate !== template {
++                sonicoveCarPlayLog("pushOrPop: already in stack → popToTemplate \(type(of: template))")
++                interfaceController.popToTemplate(template, animated: true, completion: nil)
++            }
++        } else {
++            interfaceController.pushTemplate(template, animated: true, completion: nil)
          }
      }
  
@@ -2115,8 +2129,15 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        if interfaceController.topTemplate === template { return }
          template.isUpNextButtonEnabled = false
          template.isAlbumArtistButtonEnabled = false
-         interfaceController.pushTemplate(template, animated: true, completion: nil)
-@@ -430,11 +1460,65 @@
+-        interfaceController.pushTemplate(template, animated: true, completion: nil)
++        // 0.0.67：CPNowPlayingTemplate.shared 是全局单例。之前 正在播放 → 播放队列 → 选歌 时
++        // showNowPlaying() 再 push 同一个单例 → 「Pushing the same template instance more than once」异常闪退；
++        // 现在若已在栈里就 popToTemplate 回去。
++        pushOrPop(to: template)
+     }
+ 
+     private func setArtwork(for item: CPListItem, url: URL?) {
+@@ -430,11 +1477,65 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -12270,8 +12291,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.66"
-+        CURRENT_PROJECT_VERSION: "66"
++        MARKETING_VERSION: "0.0.67"
++        CURRENT_PROJECT_VERSION: "67"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
