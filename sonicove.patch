@@ -684,7 +684,7 @@ new file mode 100644
 diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 --- a/Sonicove/CarPlaySupport.swift
 +++ b/Sonicove/CarPlaySupport.swift
-@@ -1,20 +1,275 @@
+@@ -1,21 +1,325 @@
  import CarPlay
  import Combine
 +import Darwin
@@ -958,9 +958,59 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      ) {
 +        sonicoveCarPlayLog("templateApplicationScene didDisconnect called")
          SonicoveCarPlayCoordinator.shared.didDisconnect()
++    }
++}
++
++/// 0.0.74：读 CarPlay 框架里「当前 entitlement 允许使用的模板类」白名单（NSSet<Class>）。
++/// CarPlay 用 CPAudioTemplateClasses / CPTabTemplates 这类全局集合做运行时校验，不合规的模板类直接抛 NSException。
++/// 通过 dlsym 取全局变量指针再读 NSSet；取不到返回空集合。
++func sonicoveCarPlayTemplateClassSet(_ symbol: String) -> Set<String> {
++    guard let handle = dlopen("/System/Library/Frameworks/CarPlay.framework/CarPlay", RTLD_NOW),
++          let sym = dlsym(handle, symbol) else { return [] }
++    let raw = sym.load(as: UInt.self)
++    guard raw != 0, let ptr = UnsafeRawPointer(bitPattern: raw) else { return [] }
++    let object = Unmanaged<AnyObject>.fromOpaque(ptr).takeUnretainedValue()
++    guard let set = object as? NSSet else { return [] }
++    var names = Set<String>()
++    for item in set {
++        let desc = String(describing: item)
++        if !desc.isEmpty { names.insert(desc) }
++    }
++    return names
++}
++
++/// 0.0.74：CarPlay 搜索页（CPSearchTemplate）的 delegate，把回调转给 coordinator
++final class CarPlaySearchDelegate: NSObject, CPSearchTemplateDelegate {
++    var onSearch: ((String, @escaping ([CPListItem]) -> Void) -> Void)?
++    var onSelect: ((CPListItem) -> Void)?
++
++    func searchTemplate(
++        _ searchTemplate: CPSearchTemplate,
++        updatedSearchText searchText: String,
++        completionHandler: @escaping ([CPListItem]) -> Void
++    ) {
++        guard let onSearch else {
++            completionHandler([])
++            return
++        }
++        onSearch(searchText, completionHandler)
++    }
++
++    func searchTemplate(
++        _ searchTemplate: CPSearchTemplate,
++        selectedResult item: CPListItem,
++        completionHandler: @escaping () -> Void
++    ) {
++        onSelect?(item)
++        completionHandler()
++    }
++
++    func searchTemplateSearchButtonPressed(_ searchTemplate: CPSearchTemplate) {
++        sonicoveCarPlayLog("search: search button pressed")
      }
  }
-@@ -25,10 +280,147 @@
+ 
+@@ -25,18 +329,168 @@
  
      private weak var player: PlayerManager?
      private weak var interfaceController: CPInterfaceController?
@@ -1108,7 +1158,20 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
      private var recommendTemplate: CPListTemplate?
      private var curatedTemplate: CPListTemplate?
-@@ -37,6 +429,7 @@
+     private var roamingTemplate: CPListTemplate?
+     private var libraryTemplate: CPListTemplate?
++    /// 0.0.74：顶栏 tab bar（推荐 / 发现 / 搜索 / 我的）
++    private var discoverTemplate: CPListTemplate?
++    private var searchTabTemplate: CPSearchTemplate?
++    private var searchListTemplate: CPListTemplate?
++    private var tabBarTemplate: CPTabBarTemplate?
++    private let searchDelegate = CarPlaySearchDelegate()
++    private var canUseSearchTemplate = false
++    private var searchSongResults: [Song] = []
++    private var searchItems: [CPListItem] = []
++    private var searchGeneration = 0
++    private var lastSearchPlayKey = ""
++    private var lastSearchPlayAt = Date.distantPast
  
      private override init() {
          super.init()
@@ -1116,7 +1179,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      func configure(player: PlayerManager) {
-@@ -57,9 +450,13 @@
+@@ -57,9 +511,14 @@
      }
  
      func didConnect(interfaceController: CPInterfaceController) {
@@ -1129,28 +1192,73 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        cachedCarWidth = nil
 +
 +        let recommend = CPListTemplate(title: centeredRootTitle(), sections: [])
++        recommend.tabTitle = "推荐"
          recommend.tabImage = UIImage(systemName: "house")
          recommend.emptyViewTitleVariants = ["暂无推荐内容"]
  
-@@ -80,8 +477,43 @@
+@@ -71,17 +530,87 @@
+         roaming.tabImage = UIImage(systemName: "shuffle")
+         roaming.emptyViewTitleVariants = ["暂无漫游歌曲"]
+ 
++        let discover = CPListTemplate(title: "发现", sections: [])
++        discover.tabTitle = "发现"
++        discover.tabImage = UIImage(systemName: "square.grid.2x2")
++        discover.emptyViewTitleVariants = ["暂无推荐内容"]
++
+         let library = CPListTemplate(title: "我的", sections: [])
++        library.tabTitle = "我的"
+         library.tabImage = UIImage(systemName: "music.note.list")
+         library.emptyViewTitleVariants = ["暂无播放记录"]
+ 
+         recommendTemplate = recommend
+         curatedTemplate = curated
          roamingTemplate = roaming
++        discoverTemplate = discover
          libraryTemplate = library
  
 -        let root = CPTabBarTemplate(templates: [recommend, curated, roaming, library])
 -        interfaceController.setRootTemplate(root, animated: true, completion: nil)
-+        // 根模板用单个 CPListTemplate（音频类 CarPlay App 必定允许）；
-+        // 之前用 CPTabBarTemplate，在只有 carplay-audio（越狱注入）的场景下车机整屏黑。
 +        recommend.updateSections([CPListSection(items: [CPListItem(text: "正在加载推荐…", detailText: nil)])])
 +        curated.updateSections([CPListSection(items: [CPListItem(text: "正在加载精选…", detailText: nil)])])
 +        roaming.updateSections([CPListSection(items: [CPListItem(text: "正在加载漫游…", detailText: nil)])])
++        discover.updateSections([CPListSection(items: [CPListItem(text: "正在加载推荐内容…", detailText: nil)])])
 +        library.updateSections([CPListSection(items: [CPListItem(text: "正在加载播放记录…", detailText: nil)])])
 +
-+        sonicoveCarPlayLog("coordinator didConnect: templates built")
++        // 0.0.74：顶栏 = CPTabBarTemplate（音频类 CarPlay App 最多 4 个 tab）。
++        // CarPlay 对「当前 entitlement 能用哪些模板类」做运行时白名单校验（不合规直接抛 NSException），
++        // 先用纯列表模板建一次 tab bar 触发白名单集合初始化，再读白名单判断 CPSearchTemplate 能不能用。
++        _ = CPTabBarTemplate(templates: [recommend])
++        let audioWhitelist = sonicoveCarPlayTemplateClassSet("CPAudioTemplateClasses_classes")
++        let tabWhitelist = sonicoveCarPlayTemplateClassSet("CPTabTemplates_classes")
++        let searchPushAllowed = audioWhitelist.isEmpty || audioWhitelist.contains(where: { $0.contains("CPSearchTemplate") })
++        let searchTabAllowed = tabWhitelist.contains(where: { $0.contains("CPSearchTemplate") })
++        canUseSearchTemplate = searchPushAllowed
++        sonicoveCarPlayLog("template whitelist: audio=\(audioWhitelist.sorted()) tab=\(tabWhitelist.sorted()) searchTab=\(searchTabAllowed) searchPush=\(searchPushAllowed)")
++
++        searchDelegate.onSearch = { [weak self] text, completion in
++            guard let self else {
++                completion([])
++                return
++            }
++            self.runSearch(text: text, completion: completion)
++        }
++        searchDelegate.onSelect = { [weak self] item in
++            self?.handleSearchSelection(item)
++        }
++
++        var tabs: [CPTemplate] = [recommend, discover]
++        if let searchTab = makeSearchTab(searchTemplateAsTab: searchTabAllowed) {
++            tabs.append(searchTab)
++        }
++        tabs.append(library)
++        let tabBar = CPTabBarTemplate(templates: tabs)
++        tabBarTemplate = tabBar
++        sonicoveCarPlayLog("coordinator didConnect: templates built; tab bar count=\(tabs.count) max=\(CPTabBarTemplate.maximumTabCount)")
 +        sonicoveCarPlayLog("coordinator didConnect: placeholders set, calling setRootTemplate main=\(Thread.isMainThread)")
 +        interfaceController.delegate = CarPlayInterfaceObserver.shared
 +        rootCompletionFired = false
 +
-+        interfaceController.setRootTemplate(recommend, animated: false) { [weak self] success, error in
++        interfaceController.setRootTemplate(tabBar, animated: false) { [weak self] success, error in
 +            self?.rootCompletionFired = true
 +            sonicoveCarPlayLog("setRootTemplate completion success=\(success) error=\(String(describing: error))")
 +            if success {
@@ -1178,10 +1286,19 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          reloadRemoteContent()
          scheduleRefresh()
      }
-@@ -95,6 +527,13 @@
+@@ -95,6 +624,22 @@
          curatedTemplate = nil
          roamingTemplate = nil
          libraryTemplate = nil
++        discoverTemplate = nil
++        searchTabTemplate = nil
++        searchListTemplate = nil
++        tabBarTemplate = nil
++        searchDelegate.onSearch = nil
++        searchDelegate.onSelect = nil
++        searchGeneration += 1
++        searchSongResults = []
++        searchItems = []
 +        nowPlayingButtonMode = ""
 +        cachedCarWidth = nil
 +        playerSections = []
@@ -1192,7 +1309,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func scheduleRefresh() {
-@@ -108,53 +547,305 @@
+@@ -108,53 +653,316 @@
      }
  
      private func refreshPlayerDrivenTemplates() {
@@ -1206,19 +1323,29 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          refreshNowPlaying()
 +    }
 +
-+    /// 根列表（单个 CPListTemplate）内容 = 播放器相关 + 网络推荐。
++    /// 0.0.74：「推荐」tab 内容 = 播放器相关（平台 / 正在播放 / 播放队列 / 最近播放 / 精选歌单 / 私人漫游）。
 +    private func applyRootSections() {
 +        guard let recommendTemplate else { return }
-+        var sections = playerSections + remoteSections
++        var sections = playerSections
 +        if sections.isEmpty {
 +            sections = [CPListSection(items: [CPListItem(text: "正在加载…", detailText: "请稍候")])]
 +        }
 +        recommendTemplate.updateSections(sections)
-+        let signature = "\(playerSections.count)/\(remoteSections.count)/\(sections.count)"
++        let signature = "\(playerSections.count)/\(sections.count)"
 +        if signature != lastRootLogSignature {
 +            lastRootLogSignature = signature
-+            sonicoveCarPlayLog("root list updated: player=\(playerSections.count) remote=\(remoteSections.count) total=\(sections.count)")
++            sonicoveCarPlayLog("root list updated: player=\(playerSections.count) total=\(sections.count)")
 +        }
++    }
++
++    /// 0.0.74：「发现」tab 内容 = 网络推荐（每日推荐 / 推荐歌单 / 排行榜）。
++    private func applyDiscoverSections() {
++        guard let discoverTemplate else { return }
++        var sections = remoteSections
++        if sections.isEmpty {
++            sections = [CPListSection(items: [CPListItem(text: "正在加载推荐内容…", detailText: "请稍候")])]
++        }
++        discoverTemplate.updateSections(sections)
      }
  
      private func reloadRemoteContent() {
@@ -1230,6 +1357,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        // 换平台先清空上一平台的内容，避免车机上还显示旧平台的歌单
 +        remoteSections = []
 +        applyRootSections()
++        applyDiscoverSections()
 +        curatedTemplate?.updateSections([
 +            CPListSection(items: [CPListItem(text: "正在加载\(platform.rawValue)精选…", detailText: nil)])
 +        ])
@@ -1523,7 +1651,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
          if let currentSong = player.currentSong {
              let currentItem = makeTrackItem(
-@@ -163,6 +854,8 @@
+@@ -163,6 +971,8 @@
                  startIndex: max(0, player.queue.firstIndex(of: currentSong) ?? 0)
              )
              currentItem.handler = { [weak self] _, completion in
@@ -1532,7 +1660,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
                  self?.showNowPlaying()
                  completion()
              }
-@@ -175,7 +868,7 @@
+@@ -175,7 +985,7 @@
          )
          queueItem.setImage(UIImage(systemName: "list.bullet"))
          queueItem.handler = { [weak self] _, completion in
@@ -1541,7 +1669,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              completion()
          }
  
-@@ -190,24 +883,46 @@
+@@ -190,24 +1000,46 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -1594,7 +1722,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          }
  
          if !playlists.isEmpty {
-@@ -215,37 +930,35 @@
+@@ -215,37 +1047,35 @@
              sections.append(CPListSection(items: items, header: "推荐歌单", sectionIndexTitle: nil))
          }
  
@@ -1634,7 +1762,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            ])]
 +        }
 +        remoteSections = sections
-+        applyRootSections()
++        applyDiscoverSections()
 +    }
 +
 +    private func updateCurated(playlists: [Playlist], platform: SearchProvider) {
@@ -1647,7 +1775,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
                  ])
              ])
              return
-@@ -253,20 +966,20 @@
+@@ -253,20 +1083,20 @@
  
          let items = playlists.map { makePlaylistItem($0) }
          curatedTemplate.updateSections([
@@ -1672,7 +1800,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -283,8 +996,75 @@
+@@ -283,8 +1113,75 @@
          ])
      }
  
@@ -1748,7 +1876,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          var sections: [CPListSection] = []
  
          if !player.queue.isEmpty {
-@@ -304,7 +1084,7 @@
+@@ -304,7 +1201,7 @@
  
          if sections.isEmpty {
              sections.append(CPListSection(items: [
@@ -1757,7 +1885,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              ]))
          }
          libraryTemplate.updateSections(sections)
-@@ -312,7 +1092,7 @@
+@@ -312,7 +1209,7 @@
  
      private func makePlaylistItem(_ playlist: Playlist) -> CPListItem {
          let detail = playlist.playCount > 0
@@ -1766,7 +1894,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -324,8 +1104,14 @@
+@@ -324,8 +1221,14 @@
          return item
      }
  
@@ -1783,7 +1911,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          item.accessoryType = .none
          setArtwork(for: item, url: CustomSongCoverStore.shared.url(for: song) ?? song.coverURL)
          item.handler = { [weak self] _, completion in
-@@ -348,6 +1134,33 @@
+@@ -348,6 +1251,33 @@
          interfaceController.pushTemplate(template, animated: true, completion: nil)
      }
  
@@ -1817,7 +1945,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func pushPlaylistDetail(_ playlist: Playlist) {
          guard let interfaceController else { return }
          let template = CPListTemplate(title: playlist.name, sections: [])
-@@ -356,72 +1169,87 @@
+@@ -356,72 +1286,195 @@
  
          Task { [weak self, weak template] in
              do {
@@ -1949,15 +2077,122 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        if interfaceController.topTemplate === template { return }
          template.isUpNextButtonEnabled = false
          template.isAlbumArtistButtonEnabled = false
--        interfaceController.pushTemplate(template, animated: true, completion: nil)
 +        // 0.0.67：CPNowPlayingTemplate.shared 是全局单例。之前 正在播放 → 播放队列 → 选歌 时
 +        // showNowPlaying() 再 push 同一个单例 → 「Pushing the same template instance more than once」异常闪退；
 +        // 现在若已在栈里就 popToTemplate 回去。
 +        pushOrPop(to: template)
++    }
++
++    // MARK: - 0.0.74 顶栏搜索
++
++    /// 搜索 tab：白名单允许 CPSearchTemplate 当 tab 就直接用系统搜索页；
++    /// 不允许就用一个列表页放「搜索歌曲」入口，点进去 push 同一个搜索页。
++    private func makeSearchTab(searchTemplateAsTab: Bool) -> CPTemplate? {
++        if searchTemplateAsTab {
++            let template = CPSearchTemplate()
++            template.delegate = searchDelegate
++            template.tabTitle = "搜索"
++            template.tabImage = UIImage(systemName: "magnifyingglass")
++            searchTabTemplate = template
++            sonicoveCarPlayLog("search tab: CPSearchTemplate as tab")
++            return template
++        }
++        let list = CPListTemplate(title: "搜索", sections: [])
++        list.tabTitle = "搜索"
++        list.tabImage = UIImage(systemName: "magnifyingglass")
++        let entry = CPListItem(text: "搜索歌曲", detailText: "输入歌名 / 歌手")
++        entry.setImage(UIImage(systemName: "magnifyingglass"))
++        entry.accessoryType = .disclosureIndicator
++        entry.handler = { [weak self] _, completion in
++            self?.pushSearchTemplate()
++            completion()
++        }
++        list.updateSections([CPListSection(items: [entry])])
++        searchListTemplate = list
++        sonicoveCarPlayLog("search tab: list + push entry (tab whitelist has no CPSearchTemplate)")
++        return list
++    }
++
++    private func pushSearchTemplate() {
++        guard let interfaceController else { return }
++        guard canUseSearchTemplate else {
++            sonicoveCarPlayLog("search: CPSearchTemplate not in audio whitelist, skip push")
++            return
++        }
++        let template = CPSearchTemplate()
++        template.delegate = searchDelegate
++        searchTabTemplate = template
+         interfaceController.pushTemplate(template, animated: true, completion: nil)
++        sonicoveCarPlayLog("search: pushed CPSearchTemplate")
++    }
++
++    private func runSearch(text: String, completion: @escaping ([CPListItem]) -> Void) {
++        let keyword = text.trimmingCharacters(in: .whitespacesAndNewlines)
++        searchGeneration += 1
++        let generation = searchGeneration
++        guard !keyword.isEmpty else {
++            searchSongResults = []
++            searchItems = []
++            completion([])
++            return
++        }
++        let platform = effectivePlatform
++        sonicoveCarPlayLog("search: q='\(keyword)' platform=\(platform.rawValue) gen=\(generation)")
++        Task { [weak self] in
++            guard let self else {
++                completion([])
++                return
++            }
++            let songs = await self.carPlaySearchSongs(keyword: keyword, platform: platform, limit: 30)
++            guard generation == self.searchGeneration else {
++                sonicoveCarPlayLog("search: stale gen=\(generation) current=\(self.searchGeneration), drop")
++                completion([])
++                return
++            }
++            let items = songs.enumerated().map { _, song -> CPListItem in
++                let item = CPListItem(text: song.name, detailText: song.artists)
++                self.setArtwork(for: item, url: CustomSongCoverStore.shared.url(for: song) ?? song.coverURL)
++                return item
++            }
++            self.searchSongResults = songs
++            self.searchItems = items
++            sonicoveCarPlayLog("search results: q='\(keyword)' count=\(songs.count)")
++            completion(items)
++        }
++    }
++
++    private func carPlaySearchSongs(keyword: String, platform: SearchProvider, limit: Int) async -> [Song] {
++        switch platform {
++        case .netease:
++            return (try? await NetEaseAPI.shared.search(keyword: keyword, limit: limit)) ?? []
++        case .qq:
++            return (try? await QQMusicAPI.shared.searchSongs(keyword: keyword, limit: limit)) ?? []
++        case .kugou:
++            return (try? await KugouMusicAPI.shared.searchSongs(keyword: keyword, limit: limit)) ?? []
++        case .kuwo:
++            return (try? await AdditionalCatalogSearchAPI.searchKuwo(keyword: keyword, limit: limit)) ?? []
++        case .migu:
++            return (try? await AdditionalCatalogSearchAPI.searchMigu(keyword: keyword, limit: limit)) ?? []
++        case .qishui:
++            return (try? await QishuiService.searchSongs(keyword: keyword, limit: limit)) ?? []
++        }
++    }
++
++    private func handleSearchSelection(_ item: CPListItem) {
++        guard let index = searchItems.firstIndex(where: { $0 === item }), index < searchSongResults.count else { return }
++        let now = Date()
++        let key = "\(index)|\(searchSongResults[index].identityKey)"
++        if key == lastSearchPlayKey, now.timeIntervalSince(lastSearchPlayAt) < 1.0 { return }
++        lastSearchPlayKey = key
++        lastSearchPlayAt = now
++        let songs = searchSongResults
++        sonicoveCarPlayLog("search select: idx=\(index) song='\(songs[index].name)'")
++        player?.play(songs: songs, startAt: index)
++        showNowPlaying()
      }
  
      private func setArtwork(for item: CPListItem, url: URL?) {
-@@ -430,11 +1258,66 @@
+@@ -430,11 +1483,66 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -12133,8 +12368,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.73"
-+        CURRENT_PROJECT_VERSION: "73"
++        MARKETING_VERSION: "0.0.74"
++        CURRENT_PROJECT_VERSION: "74"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
