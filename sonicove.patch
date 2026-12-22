@@ -1772,23 +1772,23 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          var sections: [CPListSection] = []
 +
 +        // 平台切换（对应手机端推荐页顶部的平台选择）：车机上也换源。
-+        // 0.0.66：用户明确要「图标大小不变（同平台列表/网格的 40pt）+ 所有平台都在第一行，不要六行」
-+        // → 回到 CPListImageRowItem 一行并排 6 个平台（K=8 左右各 1 透明占位 → 间距均匀）。
-+        let platformImages = makePlatformRowImages()
-+        let slots = platformRowSlots
-+        let platformRow = CPListImageRowItem(text: "", images: platformImages)
-+        sonicoveCarPlayLog("platform row: images=\(platformImages.count) platforms=\(enabledPlatforms.count)")
-+        platformRow.listImageRowHandler = { [weak self] _, index, completion in
-+            if let self, index >= 0, index < slots.count, let provider = slots[index] {
-+                self.selectPlatform(provider)
++        // 0.0.68：用户要「0.0.65 那种列表行，但只显示当前选中的平台，其它折叠隐藏；点当前平台再选」
++        // → 根列表第一行只放当前平台这一行（brand logo + 名称），点它进整屏网格选平台（选完 pop 回来）。
++        let platform = effectivePlatform
++        let platformItem = CPListItem(text: platformDisplayName(platform), detailText: "音乐平台 · 点按切换")
++        if let logo = platformListLogo(for: platform) {
++            platformItem.setImage(logo)
++        }
++        platformItem.accessoryType = .disclosureIndicator
++        platformItem.handler = { [weak self] _, completion in
++            if let self {
++                let grid = self.makePlatformGridTemplate()
++                self.interfaceController?.pushTemplate(grid, animated: true, completion: nil)
 +            }
 +            completion()
 +        }
-+        // 点右上 “>”（整行点击）时也立刻收尾，避免宿主一直转圈
-+        platformRow.handler = { _, completion in
-+            completion()
-+        }
-+        sections.append(CPListSection(items: [platformRow], header: nil, sectionIndexTitle: nil))
++        sonicoveCarPlayLog("platform collapsed: current=\(platform.rawValue) platforms=\(enabledPlatforms.count)")
++        sections.append(CPListSection(items: [platformItem], header: nil, sectionIndexTitle: nil))
  
          if let currentSong = player.currentSong {
              let currentItem = makeTrackItem(
@@ -12291,8 +12291,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.67"
-+        CURRENT_PROJECT_VERSION: "67"
++        MARKETING_VERSION: "0.0.68"
++        CURRENT_PROJECT_VERSION: "68"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
