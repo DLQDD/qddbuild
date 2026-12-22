@@ -2116,7 +2116,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        if interfaceController.templates.contains(where: { $0 === template }) {
 +            if interfaceController.topTemplate !== template {
 +                sonicoveCarPlayLog("pushOrPop: already in stack → popToTemplate \(type(of: template))")
-+                interfaceController.popToTemplate(template, animated: true, completion: nil)
++                interfaceController.pop(to: template, animated: true, completion: nil)
 +            }
 +        } else {
 +            interfaceController.pushTemplate(template, animated: true, completion: nil)
