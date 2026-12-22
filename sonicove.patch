@@ -1314,7 +1314,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func scheduleRefresh() {
-@@ -108,53 +669,378 @@
+@@ -108,53 +669,397 @@
      }
  
      private func refreshPlayerDrivenTemplates() {
@@ -1698,13 +1698,32 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        let slots = platformRowSlots
 +        let platformRow = CPListImageRowItem(text: "", images: platformImages)
 +        // 清掉 imageTitles：宿主 _showsImageTitles = false → 卡片高度从 size+44+32+12 降到 size+44+12（矮 32pt）
-+        var titlesCleared = false
-+        let titlesSel = NSSelectorFromString("setImageTitles:")
-+        if platformRow.responds(to: titlesSel) {
-+            _ = platformRow.perform(titlesSel, with: [String]())
-+            titlesCleared = true
++        // iOS17 的 CPListImageRowItem 没有 setImageTitles:（0.0.59 日志 titlesCleared=false），直接改 _imageTitles ivar。
++        var titlesBefore = -1
++        var titlesAfter = -1
++        let titlesGetter = NSSelectorFromString("imageTitles")
++        if platformRow.responds(to: titlesGetter),
++           let t = platformRow.perform(titlesGetter)?.takeUnretainedValue() as? [Any] {
++            titlesBefore = t.count
 +        }
-+        sonicoveCarPlayLog("platform row: titlesCleared=\(titlesCleared) images=\(platformImages.count)")
++        let titlesSetter = NSSelectorFromString("setImageTitles:")
++        if platformRow.responds(to: titlesSetter) {
++            _ = platformRow.perform(titlesSetter, with: [String]())
++        } else {
++            var cls: AnyClass? = type(of: platformRow)
++            while let c = cls {
++                if let ivar = class_getInstanceVariable(c, "_imageTitles") {
++                    object_setIvar(platformRow, ivar, [String]() as NSArray)
++                    break
++                }
++                cls = class_getSuperclass(c)
++            }
++        }
++        if platformRow.responds(to: titlesGetter),
++           let t = platformRow.perform(titlesGetter)?.takeUnretainedValue() as? [Any] {
++            titlesAfter = t.count
++        }
++        sonicoveCarPlayLog("platform row: titlesBefore=\(titlesBefore) titlesAfter=\(titlesAfter) images=\(platformImages.count)")
 +        platformRow.listImageRowHandler = { [weak self] _, index, completion in
 +            if let self, index >= 0, index < slots.count, let provider = slots[index] {
 +                self.selectPlatform(provider)
@@ -1715,7 +1734,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
          if let currentSong = player.currentSong {
              let currentItem = makeTrackItem(
-@@ -190,24 +1076,46 @@
+@@ -190,24 +1095,46 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -1768,7 +1787,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          }
  
          if !playlists.isEmpty {
-@@ -215,37 +1123,35 @@
+@@ -215,37 +1142,35 @@
              sections.append(CPListSection(items: items, header: "推荐歌单", sectionIndexTitle: nil))
          }
  
@@ -1821,7 +1840,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
                  ])
              ])
              return
-@@ -253,20 +1159,20 @@
+@@ -253,20 +1178,20 @@
  
          let items = playlists.map { makePlaylistItem($0) }
          curatedTemplate.updateSections([
@@ -1846,7 +1865,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -283,6 +1189,69 @@
+@@ -283,6 +1208,69 @@
          ])
      }
  
@@ -1916,7 +1935,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func refreshLibrary() {
          guard let libraryTemplate, let player else { return }
          var sections: [CPListSection] = []
-@@ -304,7 +1273,7 @@
+@@ -304,7 +1292,7 @@
  
          if sections.isEmpty {
              sections.append(CPListSection(items: [
@@ -1925,7 +1944,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              ]))
          }
          libraryTemplate.updateSections(sections)
-@@ -312,7 +1281,7 @@
+@@ -312,7 +1300,7 @@
  
      private func makePlaylistItem(_ playlist: Playlist) -> CPListItem {
          let detail = playlist.playCount > 0
@@ -1934,7 +1953,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -356,69 +1325,53 @@
+@@ -356,69 +1344,53 @@
  
          Task { [weak self, weak template] in
              do {
@@ -2039,7 +2058,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          template.isUpNextButtonEnabled = false
          template.isAlbumArtistButtonEnabled = false
          interfaceController.pushTemplate(template, animated: true, completion: nil)
-@@ -430,11 +1383,65 @@
+@@ -430,11 +1402,65 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -12193,8 +12212,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.59"
-+        CURRENT_PROJECT_VERSION: "59"
++        MARKETING_VERSION: "0.0.60"
++        CURRENT_PROJECT_VERSION: "60"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
