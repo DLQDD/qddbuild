@@ -1,10 +1,23 @@
 diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCatalogSearchAPI.swift
 --- a/Sonicove/AdditionalCatalogSearchAPI.swift
 +++ b/Sonicove/AdditionalCatalogSearchAPI.swift
-@@ -160,6 +160,69 @@
-         }
+@@ -140,8 +140,8 @@
+         throw AdditionalCatalogSearchError.invalidResponse
      }
  
+-    static func searchKuwoPlaylists(keyword: String, limit: Int = 40) async throws -> [Playlist] {
+-        let root = try await kuwoSearch(keyword: keyword, limit: limit, type: "playlist")
++    static func searchKuwoPlaylists(keyword: String, limit: Int = 40, page: Int = 1) async throws -> [Playlist] {
++        let root = try await kuwoSearch(keyword: keyword, limit: limit, type: "playlist", page: max(0, page - 1))
+         let items = dictionaries(in: root["abslist"] ?? root["playlist"] ?? root["list"] ?? root["data"])
+         return items.compactMap { item in
+             guard let id = positiveIdentifier(
+@@ -158,6 +158,70 @@
+                 source: .kuwo
+             )
+         }
++    }
++
 +    // MARK: - 0.0.80 酷我官网实时接口（H5 wapi，免 csrf；旧的 search「热门歌曲」会搜出 2019 年的老歌单）
 +
 +    /// 酷我官方榜单歌曲（实时）：bangID 16 热歌榜 / 93 飙升榜 / 17 新歌榜（rn 单页上限 30，靠 pn 翻页）
@@ -36,12 +49,13 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
 +    }
 +
 +    /// 酷我官方推荐歌单（实时：pc/classify/playlist/getRcmPlayList，order hot=最热 / new=最新）
-+    static func kuwoRecommendedPlaylists(limit: Int = 30, order: String = "hot") async throws -> [Playlist] {
++    static func kuwoRecommendedPlaylists(limit: Int = 30, order: String = "hot", page: Int = 1) async throws -> [Playlist] {
 +        var result: [Playlist] = []
 +        var seen = Set<Int>()
-+        var pn = 1
++        let startPage = max(1, page)
++        var pn = startPage
 +        let headers = ["Referer": "https://m.kuwo.cn/newh5app/", "User-Agent": browserUserAgent]
-+        while result.count < limit, pn <= 6 {
++        while result.count < limit, pn < startPage + 6 {
 +            let urlString = "https://m.kuwo.cn/newh5app/wapi/api/pc/classify/playlist/getRcmPlayList?pn=\(pn)&rn=30&order=\(order)"
 +            guard let url = URL(string: urlString) else { break }
 +            let root = try await fetchObject(url, headers: headers)
@@ -66,15 +80,30 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
 +            pn += 1
 +        }
 +        return result
-+    }
-+
+     }
+ 
      static func searchKugouPlaylists(keyword: String, limit: Int = 40) async throws -> [Playlist] {
-         var components = URLComponents(string: "https://msearchretry.kugou.com/api/v3/search/special")!
-         components.queryItems = [
-@@ -214,6 +277,33 @@
+@@ -188,11 +252,12 @@
          }
      }
  
+-    static func searchMiguPlaylists(keyword: String, limit: Int = 40) async throws -> [Playlist] {
++    static func searchMiguPlaylists(keyword: String, limit: Int = 40, page: Int = 1) async throws -> [Playlist] {
+         let root = try await miguSearch(
+             keyword: keyword,
+             limit: limit,
+-            switchValue: "{\"song\":0,\"album\":0,\"singer\":0,\"tagSong\":0,\"mvSong\":0,\"bestShow\":0,\"songlist\":1,\"lyricSong\":0}"
++            switchValue: "{\"song\":0,\"album\":0,\"singer\":0,\"tagSong\":0,\"mvSong\":0,\"bestShow\":0,\"songlist\":1,\"lyricSong\":0}",
++            page: page
+         )
+         // 咪咕返回的是 { totalCount, correct, result: [歌单] }，只取数组本身，
+         // 否则 dictionaries() 会把总条数等包装字段当成歌单。
+@@ -212,6 +277,33 @@
+                 source: .migu
+             )
+         }
++    }
++
 +    // MARK: - 0.0.81 咪咕官网实时数据（jadeite 搜官方歌单 → 官方歌单曲目；替代搜索「热门歌曲」的假热歌）
 +
 +    /// 咪咕官方歌单（「官方」+「热歌」实时搜索结果去重合并）
@@ -100,12 +129,10 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
 +            }
 +        }
 +        return (try? await searchMigu(keyword: "热门歌曲", limit: limit)) ?? []
-+    }
-+
+     }
+ 
      /// 酷我 / 咪咕没有稳定的官方榜单接口：用平台内「XX榜」歌单作为榜单入口，
-     /// 打开后仍走 playlistSongs 拉取真实曲目。
-     static func chartPlaylists(source: SongSource) async -> [Playlist] {
-@@ -251,25 +341,56 @@
+@@ -251,25 +343,56 @@
      static func playlistSongs(source: SongSource, id: Int) async throws -> [Song] {
          switch source {
          case .kuwo:
@@ -180,7 +207,40 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
          default:
              throw AdditionalCatalogSearchError.invalidResponse
          }
-@@ -677,6 +798,23 @@
+@@ -470,12 +593,12 @@
+         )
+     }
+ 
+-    private static func kuwoSearch(keyword: String, limit: Int, type: String) async throws -> [String: Any] {
++    private static func kuwoSearch(keyword: String, limit: Int, type: String, page: Int = 0) async throws -> [String: Any] {
+         var components = URLComponents(string: "https://search.kuwo.cn/r.s")!
+         components.queryItems = [
+             URLQueryItem(name: "client", value: "kt"),
+             URLQueryItem(name: "all", value: keyword),
+-            URLQueryItem(name: "pn", value: "0"),
++            URLQueryItem(name: "pn", value: String(max(0, page))),
+             URLQueryItem(name: "rn", value: String(min(max(limit, 1), 60))),
+             URLQueryItem(name: "uid", value: "794762570"),
+             URLQueryItem(name: "ver", value: "kwplayer_ar_9.2.2.1"),
+@@ -494,7 +617,7 @@
+         return try await fetchObject(components.url!, headers: ["Referer": "https://www.kuwo.cn/", "User-Agent": browserUserAgent])
+     }
+ 
+-    private static func miguSearch(keyword: String, limit: Int, switchValue: String) async throws -> [String: Any] {
++    private static func miguSearch(keyword: String, limit: Int, switchValue: String, page: Int = 1) async throws -> [String: Any] {
+         let timestamp = String(Int(Date().timeIntervalSince1970 * 1000))
+         let deviceID = "963B7AA0D21511ED807EE5846EC87D20"
+         let signatureSeed = "\(keyword)6cdc72a439cef99a3418d2a78aa28c73yyapp2d16148780a1dcc7408e06336b98cfd50\(deviceID)\(timestamp)"
+@@ -502,7 +625,7 @@
+         components.queryItems = [
+             URLQueryItem(name: "isCopyright", value: "1"),
+             URLQueryItem(name: "isCorrect", value: "1"),
+-            URLQueryItem(name: "pageNo", value: "1"),
++            URLQueryItem(name: "pageNo", value: String(max(1, page))),
+             URLQueryItem(name: "pageSize", value: String(min(max(limit, 1), 50))),
+             URLQueryItem(name: "searchSwitch", value: switchValue),
+             URLQueryItem(name: "sort", value: "0"),
+@@ -677,6 +800,23 @@
          return []
      }
  
@@ -204,7 +264,7 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
      private static func fetchObject(
          _ url: URL,
          method: String = "GET",
-@@ -687,6 +825,7 @@
+@@ -687,6 +827,7 @@
          request.httpMethod = method
          request.httpBody = body
          headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
@@ -212,7 +272,7 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
          let (data, response) = try await session.data(for: request)
          guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
              throw AdditionalCatalogSearchError.invalidResponse
-@@ -706,6 +845,7 @@
+@@ -706,6 +847,7 @@
      private static func fetchData(_ url: URL, headers: [String: String]) async throws -> Data {
          var request = URLRequest(url: url)
          headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
@@ -1066,7 +1126,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          SonicoveCarPlayCoordinator.shared.didDisconnect()
      }
  }
-@@ -25,18 +282,190 @@
+@@ -25,18 +282,192 @@
  
      private weak var player: PlayerManager?
      private weak var interfaceController: CPInterfaceController?
@@ -1230,6 +1290,8 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    private var discoverCategories: [PlaylistSquareCategory] = []
 +    private var discoverCategoryID: String = PlaylistSquareCategory.all.id
 +    private var discoverPlaylists: [Playlist] = []
++    private var discoverPlaylistHasMore = false
++    private var discoverLoadingMore = false
 +    private var discoverHotSongs: [Song] = []
 +    private var discoverToken = 0
 +    /// 搜索 tab（搜索历史 + 当前平台热搜词）
@@ -1258,7 +1320,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      func configure(player: PlayerManager) {
-@@ -53,36 +482,109 @@
+@@ -53,36 +484,109 @@
                  self?.scheduleRefresh()
              }
              .store(in: &cancellables)
@@ -1385,7 +1447,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          scheduleRefresh()
      }
  
-@@ -92,9 +594,33 @@
+@@ -92,9 +596,33 @@
          contentGeneration += 1
          interfaceController = nil
          recommendTemplate = nil
@@ -1420,7 +1482,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func scheduleRefresh() {
-@@ -108,53 +634,357 @@
+@@ -108,53 +636,384 @@
      }
  
      private func refreshPlayerDrivenTemplates() {
@@ -1495,7 +1557,20 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        sections.append(CPListSection(items: topItems, header: nil, sectionIndexTitle: nil))
 +
 +        if !discoverPlaylists.isEmpty {
-+            let items = discoverPlaylists.map { makePlaylistItem($0) }
++            var items = discoverPlaylists.map { makePlaylistItem($0) }
++            // 0.0.86：歌单列表底部「加载更多歌单」翻页，直到把该平台歌单加载完
++            if discoverPlaylistHasMore {
++                let moreItem = CPListItem(
++                    text: discoverLoadingMore ? "正在加载更多…" : "加载更多歌单",
++                    detailText: "已加载 \(discoverPlaylists.count) 张"
++                )
++                moreItem.setImage(UIImage(systemName: "arrow.down.circle"))
++                moreItem.handler = { [weak self] _, completion in
++                    self?.loadMoreDiscoverPlaylists()
++                    completion()
++                }
++                items.append(moreItem)
++            }
 +            sections.append(CPListSection(items: items, header: "官方推荐歌单 · \(platform.rawValue)", sectionIndexTitle: nil))
 +        } else {
 +            sections.append(CPListSection(items: [
@@ -1545,11 +1620,18 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +                async let dailySongs = (try? await NetEaseAPI.shared.dailyRecommend()) ?? []
 +                async let topLists = (try? await NetEaseAPI.shared.topLists()) ?? []
 +                async let fm = (try? await NetEaseAPI.shared.personalFM(limit: 60)) ?? []
-+                daily = await dailySongs
-+                charts = (await topLists).map { list in
++                let neteaseTop = await topLists
++                charts = neteaseTop.map { list in
 +                    CarPlayChartEntry(name: list.name, subtitle: list.updateFrequency, coverURL: list.coverURL, source: .neteaseTop(list.id))
 +                }
-+                roaming = await fm
++                daily = await dailySongs
++                let neteaseFM = await fm
++                // 0.0.86：不登录也要按同样方式显示内容：每日推荐/漫游空时用官方榜单兜底
++                if daily.isEmpty, let first = neteaseTop.first,
++                   let fallback = try? await NetEaseAPI.shared.playlistTracks(id: first.id), !fallback.isEmpty {
++                    daily = fallback
++                }
++                roaming = neteaseFM.isEmpty ? daily : neteaseFM
 +
 +            case .qq:
 +                async let dailySongs = (try? await QQMusicAPI.shared.recommendSongs(limit: 100)) ?? []
@@ -1564,11 +1646,18 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +                async let dailySongs = (try? await KugouMusicAPI.shared.everydayRecommend(limit: 100)) ?? []
 +                async let topLists = (try? await KugouMusicAPI.shared.topLists(limit: 10)) ?? []
 +                async let fm = (try? await KugouMusicAPI.shared.personalFM(limit: 60)) ?? []
-+                daily = await dailySongs
-+                charts = (await topLists).map { info in
++                let kugouTop = await topLists
++                charts = kugouTop.map { info in
 +                    CarPlayChartEntry(name: info.name, subtitle: info.updateFrequency, coverURL: info.coverURL, source: .kugouRank(info.id))
 +                }
-+                roaming = await fm
++                daily = await dailySongs
++                let kugouFM = await fm
++                // 0.0.86：不登录也要按同样方式显示内容：每日推荐/漫游空时用官方榜单兜底
++                if daily.isEmpty, let first = kugouTop.first,
++                   let fallback = try? await KugouMusicAPI.shared.rankSongs(rankID: first.id, limit: 100), !fallback.isEmpty {
++                    daily = fallback
++                }
++                roaming = kugouFM.isEmpty ? daily : kugouFM
 +
 +            case .kuwo:
 +                // 0.0.80：酷我改用官网实时数据（H5 wapi）——热歌榜当每日推荐/漫游，三家官方榜单进排行
@@ -1807,7 +1896,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
          if let currentSong = player.currentSong {
              let currentItem = makeTrackItem(
-@@ -163,6 +993,8 @@
+@@ -163,6 +1022,8 @@
                  startIndex: max(0, player.queue.firstIndex(of: currentSong) ?? 0)
              )
              currentItem.handler = { [weak self] _, completion in
@@ -1816,7 +1905,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
                  self?.showNowPlaying()
                  completion()
              }
-@@ -175,7 +1007,7 @@
+@@ -175,7 +1036,7 @@
          )
          queueItem.setImage(UIImage(systemName: "list.bullet"))
          queueItem.handler = { [weak self] _, completion in
@@ -1825,7 +1914,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              completion()
          }
  
-@@ -190,83 +1022,96 @@
+@@ -190,83 +1051,96 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -1984,7 +2073,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -279,40 +1124,140 @@
+@@ -279,40 +1153,140 @@
          }
          roamingTemplate.updateSections([
              CPListSection(items: [start], header: "漫游播放", sectionIndexTitle: nil),
@@ -2150,7 +2239,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -324,8 +1269,14 @@
+@@ -324,8 +1298,14 @@
          return item
      }
  
@@ -2167,7 +2256,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          item.accessoryType = .none
          setArtwork(for: item, url: CustomSongCoverStore.shared.url(for: song) ?? song.coverURL)
          item.handler = { [weak self] _, completion in
-@@ -348,6 +1299,56 @@
+@@ -348,6 +1328,56 @@
          interfaceController.pushTemplate(template, animated: true, completion: nil)
      }
  
@@ -2224,7 +2313,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func pushPlaylistDetail(_ playlist: Playlist) {
          guard let interfaceController else { return }
          let template = CPListTemplate(title: playlist.name, sections: [])
-@@ -356,73 +1357,628 @@
+@@ -356,73 +1386,688 @@
  
          Task { [weak self, weak template] in
              do {
@@ -2527,6 +2616,11 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +                sonicoveCarPlayLog("qishui scene playing: '\(scene.title)' count=\(page.songs.count)")
 +            } catch {
 +                sonicoveCarPlayLog("qishui scene failed: '\(scene.title)' err=\(error.localizedDescription)")
++                // 0.0.86：没登录汽水时官方场景接口会失败 → 仍用现有推荐歌曲照常播放
++                if let self, !self.lastRecommendDaily.isEmpty {
++                    self.player?.play(songs: self.lastRecommendDaily, startAt: 0)
++                    self.showNowPlaying()
++                }
 +            }
 +        }
 +    }
@@ -2763,20 +2857,24 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        let token = discoverToken
 +        discoverPlaylists = []
 +        discoverHotSongs = []
++        discoverPlaylistHasMore = false
++        discoverLoadingMore = false
 +        applyDiscoverSections(loadingMessage: "正在加载\(platform.rawValue)歌单…")
 +        Task { [weak self] in
 +            guard let self else { return }
 +            let categories = await self.carPlayDiscoverCategories(platform: platform)
 +            let categoryID = self.discoverCategoryID
 +            let category = categories.first(where: { $0.id == categoryID }) ?? PlaylistSquareCategory.all
-+            let lists = await self.carPlayDiscoverPlaylists(platform: platform, category: category)
++            let firstPage = await self.carPlayDiscoverPlaylistsPage(platform: platform, category: category, offset: 0)
 +            let hot = await self.carPlayDiscoverHotSongs(platform: platform)
 +            guard token == self.discoverToken else { return }
 +            self.discoverCategories = categories
-+            self.discoverPlaylists = lists
++            self.discoverPlaylists = firstPage.items
++            self.discoverPlaylistHasMore = firstPage.hasMore && !firstPage.items.isEmpty
++            self.discoverLoadingMore = false
 +            self.discoverHotSongs = hot
 +            self.applyDiscoverSections(loadingMessage: nil)
-+            sonicoveCarPlayLog("discover: platform=\(platform.rawValue) cat=\(category.name) playlists=\(lists.count) hot=\(hot.count) cats=\(categories.count)")
++            sonicoveCarPlayLog("discover: platform=\(platform.rawValue) cat=\(category.name) playlists=\(firstPage.items.count) hasMore=\(firstPage.hasMore) hot=\(hot.count) cats=\(categories.count)")
 +        }
 +    }
 +
@@ -2811,47 +2909,98 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        return deduped.isEmpty ? [.all] : deduped
 +    }
 +
-+    private func carPlayDiscoverPlaylists(platform: SearchProvider, category: PlaylistSquareCategory) async -> [Playlist] {
++    private struct DiscoverPlaylistPage {
++        let items: [Playlist]
++        let hasMore: Bool
++    }
++
++    /// 0.0.86：官方推荐歌单分页（每页 30；offset = 已加载数量）。所有平台都支持翻页直到加载完。
++    private func carPlayDiscoverPlaylistsPage(platform: SearchProvider, category: PlaylistSquareCategory, offset: Int) async -> DiscoverPlaylistPage {
++        let limit = 30
 +        let keyword = category.name == "全部" ? "热门" : category.name
++        let page = offset / limit + 1
 +        switch platform {
 +        case .netease:
 +            switch category.name {
 +            case "推荐歌单":
-+                let page = try? await FeaturedPlaylistAPI.recommended(limit: 30)
-+                return page?.playlists ?? []
++                let result = try? await FeaturedPlaylistAPI.recommended(limit: 100)
++                return DiscoverPlaylistPage(items: result?.playlists ?? [], hasMore: false)
 +            case "精品歌单":
-+                let page = try? await FeaturedPlaylistAPI.highQuality(category: "全部", limit: 30, before: 0)
-+                return page?.playlists ?? []
++                let result = try? await FeaturedPlaylistAPI.highQuality(category: "全部", limit: limit, before: offset)
++                return DiscoverPlaylistPage(items: result?.playlists ?? [], hasMore: result?.hasMore ?? false)
 +            default:
-+                let page = try? await FeaturedPlaylistAPI.categoryPage(category: category.name, limit: 30, offset: 0)
-+                return page?.playlists ?? []
++                let result = try? await FeaturedPlaylistAPI.categoryPage(category: category.name, limit: limit, offset: offset)
++                return DiscoverPlaylistPage(items: result?.playlists ?? [], hasMore: result?.hasMore ?? false)
 +            }
 +        case .qq:
 +            if category.id == PlaylistSquareCategory.all.id {
-+                return (try? await QQMusicAPI.shared.hotPlaylists(limit: 18)) ?? []
++                if offset == 0 {
++                    let hot = (try? await QQMusicAPI.shared.hotPlaylists(limit: 18)) ?? []
++                    return DiscoverPlaylistPage(items: hot, hasMore: !hot.isEmpty)
++                }
++                let more = (try? await QQMusicAPI.shared.playlists(categoryID: 10000000, offset: max(0, offset - 18), limit: limit)) ?? []
++                return DiscoverPlaylistPage(items: more, hasMore: more.count >= limit)
 +            }
-+            return (try? await QQMusicAPI.shared.playlists(categoryID: category.remoteID ?? 10000000, limit: 30)) ?? []
++            let list = (try? await QQMusicAPI.shared.playlists(categoryID: category.remoteID ?? 10000000, offset: max(0, offset), limit: limit)) ?? []
++            return DiscoverPlaylistPage(items: list, hasMore: list.count >= limit)
 +        case .kugou:
 +            if category.id == PlaylistSquareCategory.all.id {
-+                return (try? await KugouMusicAPI.shared.recommendPlaylists(limit: 18)) ?? []
++                let list = (try? await KugouMusicAPI.shared.recommendPlaylists(limit: limit, page: page)) ?? []
++                return DiscoverPlaylistPage(items: list, hasMore: list.count >= limit)
 +            }
-+            return (try? await KugouMusicAPI.shared.playlists(categoryID: category.remoteID ?? 0, limit: 30)) ?? []
++            let list = (try? await KugouMusicAPI.shared.playlists(categoryID: category.remoteID ?? 0, limit: limit, page: page)) ?? []
++            return DiscoverPlaylistPage(items: list, hasMore: list.count >= limit)
 +        case .kuwo:
 +            if category.id == PlaylistSquareCategory.all.id {
-+                return (try? await AdditionalCatalogSearchAPI.kuwoRecommendedPlaylists(limit: 30)) ?? []
++                let list = (try? await AdditionalCatalogSearchAPI.kuwoRecommendedPlaylists(limit: limit, page: page)) ?? []
++                return DiscoverPlaylistPage(items: list, hasMore: list.count >= limit)
 +            }
-+            // 0.0.85：分类歌单搜不到就退回官网实时推荐歌单，避免分类里空白
-+            if let list = try? await AdditionalCatalogSearchAPI.searchKuwoPlaylists(keyword: keyword, limit: 30), !list.isEmpty {
-+                return list
++            let searched = (try? await AdditionalCatalogSearchAPI.searchKuwoPlaylists(keyword: keyword, limit: limit, page: page)) ?? []
++            if offset == 0, searched.isEmpty {
++                // 分类搜索为空时退回官网实时推荐歌单，避免分类里空白
++                let fallback = (try? await AdditionalCatalogSearchAPI.kuwoRecommendedPlaylists(limit: limit, page: 1)) ?? []
++                return DiscoverPlaylistPage(items: fallback, hasMore: false)
 +            }
-+            return (try? await AdditionalCatalogSearchAPI.kuwoRecommendedPlaylists(limit: 30)) ?? []
++            return DiscoverPlaylistPage(items: searched, hasMore: searched.count >= limit)
 +        case .migu:
 +            if category.id == PlaylistSquareCategory.all.id {
-+                return (try? await AdditionalCatalogSearchAPI.miguOfficialPlaylists(limit: 30)) ?? []
++                if page == 1 {
++                    let official = (try? await AdditionalCatalogSearchAPI.miguOfficialPlaylists(limit: limit)) ?? []
++                    return DiscoverPlaylistPage(items: official, hasMore: official.count >= limit)
++                }
++                let list = (try? await AdditionalCatalogSearchAPI.searchMiguPlaylists(keyword: "官方", limit: limit, page: page)) ?? []
++                return DiscoverPlaylistPage(items: list, hasMore: list.count >= limit)
 +            }
-+            return (try? await AdditionalCatalogSearchAPI.searchMiguPlaylists(keyword: keyword, limit: 30)) ?? []
++            let list = (try? await AdditionalCatalogSearchAPI.searchMiguPlaylists(keyword: keyword, limit: limit, page: page)) ?? []
++            return DiscoverPlaylistPage(items: list, hasMore: list.count >= limit)
 +        case .qishui:
-+            return (try? await QishuiService.searchPlaylists(keyword: keyword, limit: 30)) ?? []
++            let list = (try? await QishuiService.searchPlaylists(keyword: keyword, limit: limit, offset: max(0, offset))) ?? []
++            return DiscoverPlaylistPage(items: list, hasMore: list.count >= limit)
++        }
++    }
++
++    /// 0.0.86：点「加载更多歌单」→ 拉下一页并追加（去重）
++    private func loadMoreDiscoverPlaylists() {
++        guard !discoverLoadingMore else { return }
++        let platform = effectivePlatform
++        let category = discoverCategories.first(where: { $0.id == discoverCategoryID }) ?? PlaylistSquareCategory.all
++        let offset = discoverPlaylists.count
++        discoverLoadingMore = true
++        discoverToken += 1
++        let token = discoverToken
++        applyDiscoverSections(loadingMessage: nil)
++        Task { [weak self] in
++            guard let self else { return }
++            let page = await self.carPlayDiscoverPlaylistsPage(platform: platform, category: category, offset: offset)
++            guard token == self.discoverToken else { return }
++            self.discoverLoadingMore = false
++            var seen = Set(self.discoverPlaylists.map { $0.id })
++            for item in page.items where seen.insert(item.id).inserted {
++                self.discoverPlaylists.append(item)
++            }
++            self.discoverPlaylistHasMore = page.hasMore && !page.items.isEmpty
++            self.applyDiscoverSections(loadingMessage: nil)
++            sonicoveCarPlayLog("discover more: platform=\(platform.rawValue) offset=\(offset) got=\(page.items.count) total=\(self.discoverPlaylists.count) hasMore=\(self.discoverPlaylistHasMore)")
 +        }
 +    }
 +
@@ -2905,7 +3054,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
      private func setArtwork(for item: CPListItem, url: URL?) {
          guard let url else { return }
-@@ -430,11 +1986,66 @@
+@@ -430,11 +2075,66 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -5308,7 +5457,18 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          let target = max(limit, 1)
          let upstream = (try? await upstreamRankSongs(rankID: rankID, limit: target)) ?? []
          if !upstream.isEmpty {
-@@ -1114,24 +1119,36 @@
+@@ -1083,8 +1088,8 @@
+     }
+ 
+     /// 酷狗官方歌单广场（移动站点 JSON）。
+-    func recommendPlaylists(limit: Int = 12) async throws -> [Playlist] {
+-        if let upstream = try? await upstreamRecommendPlaylists(limit: limit), !upstream.isEmpty {
++    func recommendPlaylists(limit: Int = 12, page: Int = 1) async throws -> [Playlist] {
++        if let upstream = try? await upstreamRecommendPlaylists(limit: limit, page: page), !upstream.isEmpty {
+             SonicoveLogger.shared.log("酷狗 special_recommend：返回 \(upstream.count) 个歌单", level: .debug)
+             return upstream
+         }
+@@ -1114,35 +1119,51 @@
          }
      }
  
@@ -5358,19 +5518,37 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
      }
  
      /// 酷狗分类歌单。分类为 0 时与主页默认推荐使用同一条链路。
-@@ -1139,7 +1156,11 @@
+-    func playlists(categoryID: Int, limit: Int = 30) async throws -> [Playlist] {
++    func playlists(categoryID: Int, limit: Int = 30, page: Int = 1) async throws -> [Playlist] {
          if categoryID == 0 {
-             return try await recommendPlaylists(limit: limit)
-         }
+-            return try await recommendPlaylists(limit: limit)
+-        }
 -        return try await upstreamRecommendPlaylists(limit: limit, categoryID: categoryID)
+-    }
+-
+-    private func upstreamRecommendPlaylists(limit: Int, categoryID: Int = 0) async throws -> [Playlist] {
++            return try await recommendPlaylists(limit: limit, page: page)
++        }
 +        // 0.0.85：分类歌单拿不到就退回官方推荐，避免发现页分类里是空的
-+        if let list = try? await upstreamRecommendPlaylists(limit: limit, categoryID: categoryID), !list.isEmpty {
++        if let list = try? await upstreamRecommendPlaylists(limit: limit, categoryID: categoryID, page: page), !list.isEmpty {
 +            return list
 +        }
-+        return (try? await upstreamRecommendPlaylists(limit: limit)) ?? []
-     }
- 
-     private func upstreamRecommendPlaylists(limit: Int, categoryID: Int = 0) async throws -> [Playlist] {
++        return (try? await upstreamRecommendPlaylists(limit: limit, page: page)) ?? []
++    }
++
++    private func upstreamRecommendPlaylists(limit: Int, categoryID: Int = 0, page: Int = 1) async throws -> [Playlist] {
+         let auth = KugouMusicAuth.shared
+         let clientTime = Int(Date().timeIntervalSince1970)
+         let specialRecommend: [String: Any] = [
+@@ -1166,7 +1187,7 @@
+                 "clienttime": clientTime,
+                 "userid": Int(auth.userId) ?? 0,
+                 "module_id": 1,
+-                "page": 1,
++                "page": max(1, page),
+                 "pagesize": min(max(limit, 1), 30),
+                 "key": upstreamParamsKey("\(clientTime)"),
+                 "special_recommend": specialRecommend,
 @@ -1332,16 +1353,17 @@
      private func modernPlaylistSongs(globalCollectionID: String) async throws -> [Song] {
          let pageSize = 300
@@ -8620,10 +8798,26 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              isPlaying = false
              stopAudioSessionWatchdog()
              return
-@@ -1493,66 +1525,6 @@
+@@ -1472,8 +1504,11 @@
+                 "Playback failed: \(playbackFailureMessage(for: failedSong, reason: reason, english: true))"
+             )
+         }
+-        Task { @MainActor in
+-            ToastCenter.shared.show(failureMessage, duration: 3)
++        // 0.0.86：未登录该平台账号时播放失败不弹窗，静默自动切下一首
++        if isLoggedInForPlayback(failedSong.source) {
++            Task { @MainActor in
++                ToastCenter.shared.show(failureMessage, duration: 3)
++            }
+         }
+         guard shouldAutoSkip, queue.count > 1 else { return }
+         let failedSongKey = failedSong.identityKey
+@@ -1491,66 +1526,6 @@
+         failureAutoSkipWorkItem?.cancel()
+         failureAutoSkipWorkItem = workItem
          DispatchQueue.main.async(execute: workItem)
-     }
- 
+-    }
+-
 -    /// 当前平台播放失败时，匹配其它目录平台的同一录音并重新走完整播放链。
 -    /// 这样会优先遵循用户的官方/第三方播放来源设置；只接受标题、歌手和时长均匹配的结果，避免播放到翻唱或不同版本。
 -    @discardableResult
@@ -8682,12 +8876,10 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 -            }
 -        }
 -        return true
--    }
--
+     }
+ 
      private func matchingSong(_ sourceSong: Song, on source: SongSource) async -> Song? {
-         let keyword = [sourceSong.name, sourceSong.artists]
-             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-@@ -1626,12 +1598,6 @@
+@@ -1626,12 +1601,6 @@
          case .migu: return "咪咕音乐"
          case .qishui: return "汽水音乐"
          }
@@ -8700,7 +8892,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func playbackFailureMessage(for song: Song, reason: String, english: Bool = false) -> String {
-@@ -1698,8 +1664,10 @@
+@@ -1698,8 +1667,10 @@
          song: Song,
          quality: ThirdPartyAudioQuality,
          strict: Bool,
@@ -8712,7 +8904,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          switch song.source {
          case .netease:
              return await UnblockService.resolve(
-@@ -1709,7 +1677,9 @@
+@@ -1709,7 +1680,9 @@
                  songSource: .netease,
                  quality: quality,
                  strict: strict,
@@ -8723,7 +8915,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .qq:
              return await qqFallback(
-@@ -1718,7 +1688,8 @@
+@@ -1718,7 +1691,8 @@
                  thirdPartyQuality: quality,
                  enableUnblock: true,
                  strict: strict,
@@ -8733,7 +8925,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              ).1
          case .kugou:
              let kugouID = song.kugouHash ?? song.kugouAlbumAudioId
-@@ -1730,7 +1701,9 @@
+@@ -1730,7 +1704,9 @@
                  songSource: .kugou,
                  kugouID: kugouID,
                  quality: quality,
@@ -8744,7 +8936,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .kuwo, .migu, .qishui:
              return await UnblockService.resolve(
-@@ -1740,8 +1713,253 @@
+@@ -1740,8 +1716,253 @@
                  songSource: song.source,
                  quality: quality,
                  strict: strict,
@@ -8999,7 +9191,40 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          }
      }
  
-@@ -2025,6 +2243,8 @@
+@@ -1904,6 +2125,11 @@
+             pendingThirdPartyVIPNotice = nil
+             return
+         }
++        // 0.0.86：未登录该平台时不弹第三方音源会员提示
++        if let song = currentSong, !isLoggedInForPlayback(song.source) {
++            pendingThirdPartyVIPNotice = nil
++            return
++        }
+         guard defaults.object(forKey: thirdPartyVIPNoticeKey) as? Bool ?? true else {
+             pendingThirdPartyVIPNotice = nil
+             return
+@@ -1912,6 +2138,20 @@
+             ToastCenter.shared.show(notice.message)
+         }
+         pendingThirdPartyVIPNotice = nil
++    }
++
++    /// 0.0.86：该平台是否处于登录态（未登录时内容仍照常显示/加载，但播放提示静默不弹）
++    private func isLoggedInForPlayback(_ source: SongSource) -> Bool {
++        switch source {
++        case .netease:
++            return defaults.data(forKey: "sonicove.user") != nil
++        case .qq:
++            return QQMusicAuth.shared.isLoggedIn
++        case .kugou:
++            return KugouMusicAuth.shared.isLoggedIn
++        case .kuwo, .migu, .qishui:
++            return true
++        }
+     }
+ 
+     private func hasMembership(for source: SongSource) -> Bool {
+@@ -2025,6 +2265,8 @@
          if isPlaying || player?.timeControlStatus == .playing {
              rememberAudioPlaybackIntent()
          }
@@ -9008,7 +9233,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if shouldResumeAfterAudioLoss || isPlaying || player?.timeControlStatus == .playing {
              scheduleAudioRecovery(reason: "音频路由变化", delay: 0.12)
          }
-@@ -2084,6 +2304,24 @@
+@@ -2084,6 +2326,24 @@
              name: UIApplication.didBecomeActiveNotification,
              object: nil
          )
@@ -9033,7 +9258,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      @objc private func handleInterruption(_ notification: Notification) {
-@@ -2109,22 +2347,37 @@
+@@ -2109,22 +2369,37 @@
              interruptionResumeWorkItem?.cancel()
              interruptionResumeWorkItem = nil
              interruptionInProgress = true
@@ -9084,7 +9309,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          @unknown default:
              break
          }
-@@ -2180,6 +2433,8 @@
+@@ -2180,6 +2455,8 @@
          }
          guard isPlaying || player?.timeControlStatus == .playing else { return }
          rememberAudioPlaybackIntent()
@@ -9093,7 +9318,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      @objc private func handleApplicationDidBecomeActive(_ notification: Notification) {
-@@ -2191,6 +2446,9 @@
+@@ -2191,6 +2468,9 @@
          }
          guard currentSong != nil else { return }
          sessionConfigured = false
@@ -9103,7 +9328,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if shouldResumeAfterAudioLoss || isPlaying || player?.timeControlStatus == .playing {
              scheduleAudioRecovery(reason: "应用重新激活", delay: 0.12)
          }
-@@ -2300,6 +2558,10 @@
+@@ -2300,6 +2580,10 @@
          let session = AVAudioSession.sharedInstance()
          if !mixesWithOthers,
             session.isOtherAudioPlaying || session.secondaryAudioShouldBeSilencedHint {
@@ -9114,7 +9339,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              scheduleAudioRecovery(
                  reason: reason,
                  delay: min(0.8, 0.18 + Double(attempt) * 0.08),
-@@ -2310,6 +2572,10 @@
+@@ -2310,6 +2594,10 @@
  
          sessionConfigured = false
          guard Self.applyAudioMixPreference(mixesWithOthers) else {
@@ -9125,7 +9350,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              scheduleAudioRecovery(reason: reason, delay: 0.35, attempt: attempt + 1)
              return
          }
-@@ -2336,6 +2602,24 @@
+@@ -2336,6 +2624,24 @@
          wasPlayingBeforeInterruption = false
          startAudioSessionWatchdogIfNeeded()
          refreshNowPlayingOwnership()
@@ -9150,7 +9375,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      // MARK: - 播放历史与统计
-@@ -2423,10 +2707,12 @@
+@@ -2423,10 +2729,12 @@
              return
          }
          guard let song = currentSong else { return }
@@ -9165,7 +9390,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              MPMediaItemPropertyAlbumTitle: song.album,
              MPMediaItemPropertyPlaybackDuration: max(duration, song.duration),
              MPNowPlayingInfoPropertyElapsedPlaybackTime: progress,
-@@ -2473,6 +2759,20 @@
+@@ -2473,6 +2781,20 @@
          publishNowPlayingInfo()
      }
  
@@ -9186,7 +9411,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      /// 混音播放时只更新锁屏所需的轻量字段，避免重复下载或解码封面。
      /// 系统的 Now Playing 信息是全局单例，其他音乐 App 播放后需要重新声明当前内容。
      private func refreshNowPlayingOwnership() {
-@@ -2484,6 +2784,9 @@
+@@ -2484,6 +2806,9 @@
          nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
          nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? rate : 0.0
          nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = max(duration, song.duration)
@@ -9196,7 +9421,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? song.coverURL,
             let cached = Self.nowPlayingArtworkCache.object(forKey: artworkURL as NSURL) {
              nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
-@@ -2495,6 +2798,24 @@
+@@ -2495,6 +2820,24 @@
          guard nowPlayingEnabled, !nowPlayingInfo.isEmpty else { return }
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
          MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
@@ -9221,7 +9446,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func clearNowPlayingInfo() {
-@@ -2503,6 +2824,7 @@
+@@ -2503,6 +2846,7 @@
          nowPlayingInfo = [:]
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
          MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -9229,7 +9454,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func setupRemoteCommands() {
-@@ -2556,6 +2878,50 @@
+@@ -2556,6 +2900,50 @@
              self?.performOnMain { [weak self] in self?.seek(to: event.positionTime) }
              return .success
          }
@@ -13263,8 +13488,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.85"
-+        CURRENT_PROJECT_VERSION: "85"
++        MARKETING_VERSION: "0.0.86"
++        CURRENT_PROJECT_VERSION: "86"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
