@@ -684,12 +684,14 @@ new file mode 100644
 diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 --- a/Sonicove/CarPlaySupport.swift
 +++ b/Sonicove/CarPlaySupport.swift
-@@ -1,20 +1,275 @@
+@@ -1,20 +1,277 @@
++import AVFoundation
  import CarPlay
  import Combine
 +import Darwin
  import Foundation
 +import ObjectiveC
++import Speech
  import UIKit
  
 +private let sonicoveCarPlayLogLock = NSLock()
@@ -960,7 +962,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          SonicoveCarPlayCoordinator.shared.didDisconnect()
      }
  }
-@@ -25,18 +280,173 @@
+@@ -25,18 +282,184 @@
  
      private weak var player: PlayerManager?
      private weak var interfaceController: CPInterfaceController?
@@ -1128,6 +1130,17 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    private var searchHotPlatform: SearchProvider?
 +    private var searchHotToken = 0
 +    private var searchGeneration = 0
++    /// 0.0.76：汽水「听歌模式」场景（推荐 tab 里显示）
++    private var qishuiScenes: [QishuiListeningScene] = []
++    /// 0.0.76：语音搜索
++    private var voiceTemplate: CPListTemplate?
++    private var speechEngine: AVAudioEngine?
++    private var speechRequest: SFSpeechAudioBufferRecognitionRequest?
++    private var speechTask: SFSpeechRecognitionTask?
++    private var speechWatchdog: DispatchWorkItem?
++    private var voiceTranscript = ""
++    private var voiceActive = false
++    private var voiceResumePlayback = false
  
      private override init() {
          super.init()
@@ -1135,7 +1148,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      func configure(player: PlayerManager) {
-@@ -53,36 +463,109 @@
+@@ -53,36 +476,109 @@
                  self?.scheduleRefresh()
              }
              .store(in: &cancellables)
@@ -1262,7 +1275,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          scheduleRefresh()
      }
  
-@@ -92,9 +575,26 @@
+@@ -92,9 +588,31 @@
          contentGeneration += 1
          interfaceController = nil
          recommendTemplate = nil
@@ -1280,6 +1293,11 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        searchHotWords = []
 +        searchHotPlatform = nil
 +        searchGeneration += 1
++        qishuiScenes = []
++        if voiceActive {
++            cancelVoiceSession()
++            PlayerManager.applyAudioMixPreference(false)
++        }
 +        nowPlayingButtonMode = ""
 +        cachedCarWidth = nil
 +        playerSections = []
@@ -1290,7 +1308,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func scheduleRefresh() {
-@@ -108,53 +608,325 @@
+@@ -108,53 +626,329 @@
      }
  
      private func refreshPlayerDrivenTemplates() {
@@ -1394,6 +1412,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            var daily: [Song] = []
 +            var charts: [CarPlayChartEntry] = []
 +            var roaming: [Song] = []
++            var scenes: [QishuiListeningScene] = []
 +
 +            switch platform {
 +            case .netease:
@@ -1438,7 +1457,9 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            case .qishui:
 +                async let chartLists = (try? await QishuiService.charts()) ?? []
 +                async let hotSongs = (try? await QishuiService.searchSongs(keyword: "热歌", limit: 30)) ?? []
++                async let sceneList = (try? await QishuiService.listeningScenes()) ?? []
 +                daily = await hotSongs
++                scenes = await sceneList
 +                charts = (await chartLists).map { list in
 +                    CarPlayChartEntry(name: list.name, subtitle: "榜单", coverURL: list.coverURL, source: .qishuiChart(list.id))
 +                }
@@ -1455,6 +1476,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 -            self.updateRoaming(songs: loadedRoaming)
 -        }
 -    }
++            self.qishuiScenes = scenes
 +            self.updateRecommend(platform: platform, daily: daily, charts: charts)
 +            self.updateRoaming(songs: roaming, platform: platform)
 +        }
@@ -1629,7 +1651,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        // 0.0.69：用户要「平台要 0.0.64 一样的显示，其他的不调整」
 +        // → 根列表第一行 = 0.0.64 的普通列表行「音乐平台」+ 当前平台名 + 品牌 logo，点开整屏网格选平台。
 +        let platform = effectivePlatform
-+        let platformItem = CPListItem(text: "音乐平台", detailText: platform.rawValue)
++        let platformItem = CPListItem(text: platform.rawValue, detailText: "点按切换")
 +        if let brand = platform.brandImageName, let logo = UIImage(named: brand) {
 +            platformItem.setImage(logo)
 +        }
@@ -1645,7 +1667,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
          if let currentSong = player.currentSong {
              let currentItem = makeTrackItem(
-@@ -163,6 +935,8 @@
+@@ -163,6 +957,8 @@
                  startIndex: max(0, player.queue.firstIndex(of: currentSong) ?? 0)
              )
              currentItem.handler = { [weak self] _, completion in
@@ -1654,7 +1676,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
                  self?.showNowPlaying()
                  completion()
              }
-@@ -175,7 +949,7 @@
+@@ -175,7 +971,7 @@
          )
          queueItem.setImage(UIImage(systemName: "list.bullet"))
          queueItem.handler = { [weak self] _, completion in
@@ -1663,7 +1685,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              completion()
          }
  
-@@ -190,83 +964,83 @@
+@@ -190,83 +986,100 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -1680,6 +1702,23 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    private func updateRecommend(platform: SearchProvider, daily: [Song], charts: [CarPlayChartEntry]) {
          var sections: [CPListSection] = []
  
++        // 0.0.76：汽水推荐 tab 显示手机端「听歌模式」的场景（默认推荐 / 熟悉模式 / 新鲜模式 / 粤语 / 深夜 EMO …）
++        if platform == .qishui {
++            let scenes = qishuiScenes.isEmpty ? QishuiListeningScene.preferences : qishuiScenes
++            let items = scenes.map { scene -> CPListItem in
++                let item = CPListItem(text: scene.title, detailText: nil)
++                item.setImage(UIImage(systemName: "waveform"))
++                item.handler = { [weak self] _, completion in
++                    self?.playQishuiScene(scene)
++                    completion()
++                }
++                return item
++            }
++            if !items.isEmpty {
++                sections.append(CPListSection(items: items, header: "听歌模式", sectionIndexTitle: nil))
++            }
++        }
++
 +        if !charts.isEmpty {
 +            let items = charts.map { entry in
 +                let item = CPListItem(text: entry.name, detailText: entry.subtitle)
@@ -1806,7 +1845,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -283,36 +1057,133 @@
+@@ -283,36 +1096,133 @@
          ])
      }
  
@@ -1964,7 +2003,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -324,8 +1195,14 @@
+@@ -324,8 +1234,14 @@
          return item
      }
  
@@ -1981,7 +2020,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          item.accessoryType = .none
          setArtwork(for: item, url: CustomSongCoverStore.shared.url(for: song) ?? song.coverURL)
          item.handler = { [weak self] _, completion in
-@@ -348,6 +1225,33 @@
+@@ -348,6 +1264,33 @@
          interfaceController.pushTemplate(template, animated: true, completion: nil)
      }
  
@@ -2015,7 +2054,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func pushPlaylistDetail(_ playlist: Playlist) {
          guard let interfaceController else { return }
          let template = CPListTemplate(title: playlist.name, sections: [])
-@@ -356,73 +1260,393 @@
+@@ -356,73 +1299,574 @@
  
          Task { [weak self, weak template] in
              do {
@@ -2208,6 +2247,15 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        let platform = effectivePlatform
 +        var sections: [CPListSection] = []
 +
++        // 0.0.76：CarPlay 没有键盘输入模板 → 语音搜索（说歌名 / 歌手，识别后直接搜）
++        let voiceItem = CPListItem(text: "语音搜索", detailText: voiceActive ? "正在聆听…" : "点按说话搜索歌曲")
++        voiceItem.setImage(UIImage(systemName: "mic.fill"))
++        voiceItem.handler = { [weak self] _, completion in
++            self?.startVoiceSearch()
++            completion()
++        }
++        sections.append(CPListSection(items: [voiceItem], header: nil, sectionIndexTitle: nil))
++
 +        let history = Array(SearchHistoryStore.shared.history.prefix(10))
 +        if !history.isEmpty {
 +            let items = history.map { word -> CPListItem in
@@ -2289,6 +2337,178 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            return (try? await QishuiService.searchSongs(keyword: keyword, limit: limit)) ?? []
 +        }
 +    }
++
++    // MARK: - 0.0.76 汽水「听歌模式」场景 → 播放
++
++    /// 汽水听歌模式：点一个场景 → 拉第一页立刻播，并把 feed 状态交给播放器自动续页
++    private func playQishuiScene(_ scene: QishuiListeningScene) {
++        sonicoveCarPlayLog("qishui scene: '\(scene.title)' mode=\(scene.mode) sid=\(scene.sceneID.map { "\($0)" } ?? "-")")
++        Task { [weak self] in
++            do {
++                let page = try await QishuiService.sceneFirstPage(scene)
++                guard let self else { return }
++                guard !page.songs.isEmpty else {
++                    sonicoveCarPlayLog("qishui scene empty: '\(scene.title)'")
++                    return
++                }
++                self.player?.play(songs: page.songs, startAt: 0)
++                self.player?.beginQishuiFeed(page.state)
++                self.showNowPlaying()
++                sonicoveCarPlayLog("qishui scene playing: '\(scene.title)' count=\(page.songs.count)")
++            } catch {
++                sonicoveCarPlayLog("qishui scene failed: '\(scene.title)' err=\(error.localizedDescription)")
++            }
++        }
++    }
++
++    // MARK: - 0.0.76 语音搜索（CarPlay 音频类没有键盘/搜索模板，只能用语音识别当输入）
++
++    private func cancelVoiceSession() {
++        speechWatchdog?.cancel()
++        speechWatchdog = nil
++        speechTask?.cancel()
++        speechTask = nil
++        if let engine = speechEngine {
++            engine.inputNode.removeTap(onBus: 0)
++            engine.stop()
++        }
++        speechEngine = nil
++        speechRequest?.endAudio()
++        speechRequest = nil
++        voiceActive = false
++        voiceTemplate = nil
++        voiceResumePlayback = false
++    }
++
++    private func startVoiceSearch() {
++        guard !voiceActive else { return }
++        let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
++        sonicoveCarPlayLog("voice: tapped recognizer=\(recognizer != nil) onDevice=\(recognizer?.supportsOnDeviceRecognition ?? false)")
++        let speechStatus = SFSpeechRecognizer.authorizationStatus()
++        let micStatus = AVAudioSession.sharedInstance().recordPermission
++        guard speechStatus == .authorized, micStatus == .granted else {
++            sonicoveCarPlayLog("voice: requesting permissions speech=\(speechStatus.rawValue) mic=\(micStatus.rawValue)")
++            SFSpeechRecognizer.requestAuthorization { status in
++                AVAudioSession.sharedInstance().requestRecordPermission { granted in
++                    sonicoveCarPlayLog("voice: permissions result speech=\(status.rawValue) mic=\(granted)")
++                    DispatchQueue.main.async { [weak self] in
++                        if status == .authorized, granted {
++                            self?.startVoiceSearch()
++                        } else if let self {
++                            self.pushVoiceHint("请在手机上允许「麦克风」和「语音识别」权限后再点语音搜索")
++                        }
++                    }
++                }
++            }
++            return
++        }
++        guard let recognizer, recognizer.isAvailable else {
++            sonicoveCarPlayLog("voice: recognizer not available")
++            return
++        }
++        beginVoiceListening(recognizer: recognizer)
++    }
++
++    private func pushVoiceHint(_ text: String) {
++        guard let interfaceController else { return }
++        let template = CPListTemplate(title: "语音搜索", sections: [
++            CPListSection(items: [CPListItem(text: text, detailText: nil)])
++        ])
++        interfaceController.pushTemplate(template, animated: true, completion: nil)
++    }
++
++    private func beginVoiceListening(recognizer: SFSpeechRecognizer) {
++        guard let interfaceController else { return }
++        if let player, player.isPlaying {
++            voiceResumePlayback = true
++            player.togglePlayPause()
++        } else {
++            voiceResumePlayback = false
++        }
++        voiceActive = true
++        voiceTranscript = ""
++        let template = CPListTemplate(title: "语音搜索", sections: [
++            CPListSection(items: [CPListItem(text: "正在聆听…", detailText: "请说出歌名或歌手")])
++        ])
++        voiceTemplate = template
++        interfaceController.pushTemplate(template, animated: true, completion: nil)
++
++        do {
++            let session = AVAudioSession.sharedInstance()
++            try session.setCategory(.playAndRecord, mode: .measurement, options: [.allowBluetooth, .defaultToSpeaker])
++            try session.setActive(true)
++        } catch {
++            sonicoveCarPlayLog("voice: audio session error \(error.localizedDescription)")
++        }
++
++        let request = SFSpeechAudioBufferRecognitionRequest()
++        request.shouldReportPartialResults = true
++        if recognizer.supportsOnDeviceRecognition {
++            request.requiresOnDeviceRecognition = true
++        }
++        speechRequest = request
++
++        let engine = AVAudioEngine()
++        speechEngine = engine
++        let input = engine.inputNode
++        let format = input.outputFormat(forBus: 0)
++        sonicoveCarPlayLog("voice: listen start rate=\(Int(format.sampleRate)) ch=\(format.channelCount)")
++        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
++            request.append(buffer)
++        }
++        engine.prepare()
++        do {
++            try engine.start()
++        } catch {
++            sonicoveCarPlayLog("voice: engine start failed \(error.localizedDescription)")
++            finishVoiceRecognition()
++            return
++        }
++
++        speechTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
++            DispatchQueue.main.async {
++                guard let self, self.voiceActive else { return }
++                if let result {
++                    let text = result.bestTranscription.formattedString
++                    self.voiceTranscript = text
++                    if let template = self.voiceTemplate {
++                        let item = CPListItem(text: "正在听：\(text)", detailText: "说完后自动搜索")
++                        item.setImage(UIImage(systemName: "waveform"))
++                        template.updateSections([CPListSection(items: [item])])
++                    }
++                    if result.isFinal {
++                        self.finishVoiceRecognition()
++                    }
++                } else if error != nil {
++                    self.finishVoiceRecognition()
++                }
++            }
++        }
++        let watchdog = DispatchWorkItem { [weak self] in
++            self?.finishVoiceRecognition()
++        }
++        speechWatchdog = watchdog
++        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: watchdog)
++    }
++
++    private func finishVoiceRecognition() {
++        guard voiceActive else { return }
++        let text = voiceTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
++        let resume = voiceResumePlayback
++        sonicoveCarPlayLog("voice: finished text='\(text)' resume=\(resume)")
++        cancelVoiceSession()
++        interfaceController?.popTemplate(animated: false, completion: nil)
++        Task { @MainActor [weak self] in
++            PlayerManager.applyAudioMixPreference(false)
++            if !text.isEmpty {
++                try? await Task.sleep(nanoseconds: 250_000_000)
++                self?.pushSearchResults(keyword: text)
++            } else if resume {
++                self?.player?.togglePlayPause()
++            }
++        }
++    }
++
 +
 +    /// 0.0.75：网易云「心动模式」（红心歌单最先一首作种子取相似推荐；未找到喜欢歌单就用当前歌兜底）
 +    private func startHeartbeatMode() {
@@ -2461,7 +2681,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
      private func setArtwork(for item: CPListItem, url: URL?) {
          guard let url else { return }
-@@ -430,11 +1654,66 @@
+@@ -430,11 +1874,66 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -12637,8 +12857,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.75"
-+        CURRENT_PROJECT_VERSION: "75"
++        MARKETING_VERSION: "0.0.76"
++        CURRENT_PROJECT_VERSION: "76"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -12659,7 +12879,16 @@ diff --git a/project.yml b/project.yml
          UISupportedInterfaceOrientations:
            - UIInterfaceOrientationPortrait
          "UISupportedInterfaceOrientations~ipad":
-@@ -60,6 +59,9 @@
+@@ -53,6 +52,8 @@
+         UIFileSharingEnabled: true
+         LSSupportsOpeningDocumentsInPlace: true
+         CADisableMinimumFrameDurationOnPhone: true
++        NSMicrophoneUsageDescription: 语音搜索需要使用麦克风，说出歌名或歌手来搜歌
++        NSSpeechRecognitionUsageDescription: 语音搜索需要把说的话识别成文字来搜索歌曲
+         UISupportsCarPlay: true
+         UIApplicationSceneManifest:
+           UIApplicationSupportsMultipleScenes: true
+@@ -60,6 +61,9 @@
              CPTemplateApplicationSceneSessionRoleApplication:
                - UISceneConfigurationName: CarPlay
                  UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
