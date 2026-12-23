@@ -71,7 +71,41 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
      static func searchKugouPlaylists(keyword: String, limit: Int = 40) async throws -> [Playlist] {
          var components = URLComponents(string: "https://msearchretry.kugou.com/api/v3/search/special")!
          components.queryItems = [
-@@ -251,25 +314,56 @@
+@@ -214,6 +277,33 @@
+         }
+     }
+ 
++    // MARK: - 0.0.81 咪咕官网实时数据（jadeite 搜官方歌单 → 官方歌单曲目；替代搜索「热门歌曲」的假热歌）
++
++    /// 咪咕官方歌单（「官方」+「热歌」实时搜索结果去重合并）
++    static func miguOfficialPlaylists(limit: Int = 30) async throws -> [Playlist] {
++        let official = (try? await searchMiguPlaylists(keyword: "官方", limit: max(limit, 30))) ?? []
++        let hot = (try? await searchMiguPlaylists(keyword: "热歌", limit: max(limit, 30))) ?? []
++        var result: [Playlist] = []
++        var seen = Set<Int>()
++        for item in official + hot where seen.insert(item.id).inserted {
++            result.append(item)
++            if result.count >= limit { break }
++        }
++        return result
++    }
++
++    /// 咪咕官方实时热歌：取「官方」搜索结果里的官方账号大歌单（咪咕音乐官方账号）曲目
++    static func miguOfficialHotSongs(limit: Int = 100) async throws -> [Song] {
++        let lists = (try? await searchMiguPlaylists(keyword: "官方", limit: 20)) ?? []
++        let ordered = lists.filter { $0.trackCount >= 20 } + lists.filter { $0.trackCount < 20 }
++        for playlist in ordered {
++            if let songs = try? await playlistSongs(source: .migu, id: playlist.id), !songs.isEmpty {
++                return Array(songs.prefix(max(limit, 1)))
++            }
++        }
++        return (try? await searchMigu(keyword: "热门歌曲", limit: limit)) ?? []
++    }
++
+     /// 酷我 / 咪咕没有稳定的官方榜单接口：用平台内「XX榜」歌单作为榜单入口，
+     /// 打开后仍走 playlistSongs 拉取真实曲目。
+     static func chartPlaylists(source: SongSource) async -> [Playlist] {
+@@ -251,25 +341,56 @@
      static func playlistSongs(source: SongSource, id: Int) async throws -> [Song] {
          switch source {
          case .kuwo:
@@ -146,7 +180,7 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
          default:
              throw AdditionalCatalogSearchError.invalidResponse
          }
-@@ -677,6 +771,23 @@
+@@ -677,6 +798,23 @@
          return []
      }
  
@@ -170,7 +204,7 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
      private static func fetchObject(
          _ url: URL,
          method: String = "GET",
-@@ -687,6 +798,7 @@
+@@ -687,6 +825,7 @@
          request.httpMethod = method
          request.httpBody = body
          headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
@@ -178,7 +212,7 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
          let (data, response) = try await session.data(for: request)
          guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
              throw AdditionalCatalogSearchError.invalidResponse
-@@ -706,6 +818,7 @@
+@@ -706,6 +845,7 @@
      private static func fetchData(_ url: URL, headers: [String: String]) async throws -> Data {
          var request = URLRequest(url: url)
          headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
@@ -1384,7 +1418,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func scheduleRefresh() {
-@@ -108,53 +632,335 @@
+@@ -108,53 +632,343 @@
      }
  
      private func refreshPlayerDrivenTemplates() {
@@ -1532,20 +1566,28 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +                ]
 +
 +            case .migu:
-+                let songs = (try? await AdditionalCatalogSearchAPI.searchMigu(keyword: "热门歌曲", limit: 60)) ?? []
-+                daily = songs
-+                roaming = songs
++                // 0.0.81：咪咕改用官网实时数据（官方账号歌单曲目），不再搜索「热门歌曲」那种同名串烧
++                let hotSongs = (try? await AdditionalCatalogSearchAPI.miguOfficialHotSongs(limit: 100)) ?? []
++                daily = hotSongs
++                roaming = hotSongs
 +
 +            case .qishui:
 +                async let chartLists = (try? await QishuiService.charts()) ?? []
-+                async let hotSongs = (try? await QishuiService.searchSongs(keyword: "热歌", limit: 60)) ?? []
 +                async let sceneList = (try? await QishuiService.listeningScenes()) ?? []
-+                daily = await hotSongs
++                let lists = await chartLists
 +                scenes = await sceneList
-+                charts = (await chartLists).map { list in
++                charts = lists.map { list in
 +                    CarPlayChartEntry(name: list.name, subtitle: "榜单", coverURL: list.coverURL, source: .qishuiChart(list.id))
 +                }
-+                roaming = await hotSongs
++                // 0.0.81：汽水热歌改用官方榜单第一榜曲目（实时），失败才回退搜索
++                var qishuiHot: [Song] = []
++                if let first = lists.first, let songs = try? await QishuiService.chartSongs(id: first.id, limit: 200), !songs.isEmpty {
++                    qishuiHot = songs
++                } else {
++                    qishuiHot = (try? await QishuiService.searchSongs(keyword: "热歌", limit: 60)) ?? []
++                }
++                daily = qishuiHot
++                roaming = qishuiHot
 +            }
  
              guard !Task.isCancelled, generation == self.contentGeneration else { return }
@@ -1749,7 +1791,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
          if let currentSong = player.currentSong {
              let currentItem = makeTrackItem(
-@@ -163,6 +969,8 @@
+@@ -163,6 +977,8 @@
                  startIndex: max(0, player.queue.firstIndex(of: currentSong) ?? 0)
              )
              currentItem.handler = { [weak self] _, completion in
@@ -1758,7 +1800,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
                  self?.showNowPlaying()
                  completion()
              }
-@@ -175,7 +983,7 @@
+@@ -175,7 +991,7 @@
          )
          queueItem.setImage(UIImage(systemName: "list.bullet"))
          queueItem.handler = { [weak self] _, completion in
@@ -1767,7 +1809,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              completion()
          }
  
-@@ -190,83 +998,97 @@
+@@ -190,83 +1006,97 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -1924,7 +1966,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -279,40 +1101,140 @@
+@@ -279,40 +1109,140 @@
          }
          roamingTemplate.updateSections([
              CPListSection(items: [start], header: "漫游播放", sectionIndexTitle: nil),
@@ -2090,7 +2132,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -324,8 +1246,14 @@
+@@ -324,8 +1254,14 @@
          return item
      }
  
@@ -2107,7 +2149,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          item.accessoryType = .none
          setArtwork(for: item, url: CustomSongCoverStore.shared.url(for: song) ?? song.coverURL)
          item.handler = { [weak self] _, completion in
-@@ -348,6 +1276,56 @@
+@@ -348,6 +1284,56 @@
          interfaceController.pushTemplate(template, animated: true, completion: nil)
      }
  
@@ -2164,7 +2206,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func pushPlaylistDetail(_ playlist: Playlist) {
          guard let interfaceController else { return }
          let template = CPListTemplate(title: playlist.name, sections: [])
-@@ -356,73 +1334,616 @@
+@@ -356,73 +1342,624 @@
  
          Task { [weak self, weak template] in
              do {
@@ -2782,6 +2824,9 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            }
 +            return (try? await AdditionalCatalogSearchAPI.searchKuwoPlaylists(keyword: keyword, limit: 30)) ?? []
 +        case .migu:
++            if category.id == PlaylistSquareCategory.all.id {
++                return (try? await AdditionalCatalogSearchAPI.miguOfficialPlaylists(limit: 30)) ?? []
++            }
 +            return (try? await AdditionalCatalogSearchAPI.searchMiguPlaylists(keyword: keyword, limit: 30)) ?? []
 +        case .qishui:
 +            return (try? await QishuiService.searchPlaylists(keyword: keyword, limit: 30)) ?? []
@@ -2799,8 +2844,13 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        case .kuwo:
 +            return (try? await AdditionalCatalogSearchAPI.kuwoRankSongs(bangID: 16, limit: 300)) ?? []
 +        case .migu:
-+            return (try? await AdditionalCatalogSearchAPI.searchMigu(keyword: "热门歌曲", limit: 60)) ?? []
++            return (try? await AdditionalCatalogSearchAPI.miguOfficialHotSongs(limit: 100)) ?? []
 +        case .qishui:
++            if let first = try? await QishuiService.charts().first,
++               let songs = try? await QishuiService.chartSongs(id: first.id, limit: 200),
++               !songs.isEmpty {
++                return songs
++            }
 +            return (try? await QishuiService.searchSongs(keyword: "热门歌曲", limit: 60)) ?? []
 +        }
 +    }
@@ -2833,7 +2883,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
      private func setArtwork(for item: CPListItem, url: URL?) {
          guard let url else { return }
-@@ -430,11 +1951,66 @@
+@@ -430,11 +1967,66 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -13128,8 +13178,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.80"
-+        CURRENT_PROJECT_VERSION: "80"
++        MARKETING_VERSION: "0.0.81"
++        CURRENT_PROJECT_VERSION: "81"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
