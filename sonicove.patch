@@ -1424,7 +1424,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            case .netease:
 +                async let dailySongs = (try? await NetEaseAPI.shared.dailyRecommend()) ?? []
 +                async let topLists = (try? await NetEaseAPI.shared.topLists()) ?? []
-+                async let fm = (try? await NetEaseAPI.shared.personalFM(limit: 30)) ?? []
++                async let fm = (try? await NetEaseAPI.shared.personalFM(limit: 60)) ?? []
 +                daily = await dailySongs
 +                charts = (await topLists).map { list in
 +                    CarPlayChartEntry(name: list.name, subtitle: list.updateFrequency, coverURL: list.coverURL, source: .neteaseTop(list.id))
@@ -1432,7 +1432,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +                roaming = await fm
 +
 +            case .qq:
-+                async let dailySongs = (try? await QQMusicAPI.shared.recommendSongs(limit: 30)) ?? []
++                async let dailySongs = (try? await QQMusicAPI.shared.recommendSongs(limit: 100)) ?? []
 +                async let topLists = (try? await QQMusicAPI.shared.topLists()) ?? []
 +                daily = await dailySongs
 +                charts = (await topLists).map { info in
@@ -1441,9 +1441,9 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +                roaming = daily
 +
 +            case .kugou:
-+                async let dailySongs = (try? await KugouMusicAPI.shared.everydayRecommend(limit: 30)) ?? []
++                async let dailySongs = (try? await KugouMusicAPI.shared.everydayRecommend(limit: 100)) ?? []
 +                async let topLists = (try? await KugouMusicAPI.shared.topLists(limit: 10)) ?? []
-+                async let fm = (try? await KugouMusicAPI.shared.personalFM(limit: 12)) ?? []
++                async let fm = (try? await KugouMusicAPI.shared.personalFM(limit: 60)) ?? []
 +                daily = await dailySongs
 +                charts = (await topLists).map { info in
 +                    CarPlayChartEntry(name: info.name, subtitle: info.updateFrequency, coverURL: info.coverURL, source: .kugouRank(info.id))
@@ -1453,16 +1453,16 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            case .kuwo, .migu:
 +                let songs: [Song]
 +                if platform == .kuwo {
-+                    songs = (try? await AdditionalCatalogSearchAPI.searchKuwo(keyword: "热门歌曲", limit: 30)) ?? []
++                    songs = (try? await AdditionalCatalogSearchAPI.searchKuwo(keyword: "热门歌曲", limit: 60)) ?? []
 +                } else {
-+                    songs = (try? await AdditionalCatalogSearchAPI.searchMigu(keyword: "热门歌曲", limit: 30)) ?? []
++                    songs = (try? await AdditionalCatalogSearchAPI.searchMigu(keyword: "热门歌曲", limit: 60)) ?? []
 +                }
 +                daily = songs
 +                roaming = songs
 +
 +            case .qishui:
 +                async let chartLists = (try? await QishuiService.charts()) ?? []
-+                async let hotSongs = (try? await QishuiService.searchSongs(keyword: "热歌", limit: 30)) ?? []
++                async let hotSongs = (try? await QishuiService.searchSongs(keyword: "热歌", limit: 60)) ?? []
 +                async let sceneList = (try? await QishuiService.listeningScenes()) ?? []
 +                daily = await hotSongs
 +                scenes = await sceneList
@@ -1848,7 +1848,12 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -283,36 +1099,133 @@
+@@ -279,40 +1095,137 @@
+         }
+         roamingTemplate.updateSections([
+             CPListSection(items: [start], header: "漫游播放", sectionIndexTitle: nil),
+-            CPListSection(items: Array(items.prefix(30)), header: "歌曲", sectionIndexTitle: nil)
++            CPListSection(items: items, header: "歌曲", sectionIndexTitle: nil)
          ])
      }
  
@@ -1895,9 +1900,9 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        case .qqTop(let id):
 +            return try await QQMusicAPI.shared.topListSongs(topid: id)
 +        case .kugouRank(let id):
-+            return try await KugouMusicAPI.shared.rankSongs(rankID: id, limit: 100)
++            return try await KugouMusicAPI.shared.rankSongs(rankID: id, limit: 500)
 +        case .qishuiChart(let id):
-+            return try await QishuiService.chartSongs(id: id)
++            return try await QishuiService.chartSongs(id: id, limit: 200)
 +        }
 +    }
 +
@@ -2023,7 +2028,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          item.accessoryType = .none
          setArtwork(for: item, url: CustomSongCoverStore.shared.url(for: song) ?? song.coverURL)
          item.handler = { [weak self] _, completion in
-@@ -348,6 +1267,55 @@
+@@ -348,6 +1267,56 @@
          interfaceController.pushTemplate(template, animated: true, completion: nil)
      }
  
@@ -2063,7 +2068,8 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            more.handler = { [weak self, weak template] _, completion in
 +                sonicoveCarPlayLog("queue list: manual continue tapped")
 +                Task { @MainActor [weak self, weak template] in
-+                    let added = await player.loadMoreQishuiFeed(automatic: false)
++                    var added = await player.loadMoreQishuiFeed(automatic: false)
++                    if added > 0 { added += await player.loadMoreQishuiFeed(automatic: false) }
 +                    sonicoveCarPlayLog("queue list: manual continue added=\(added) total=\(player.queue.count)")
 +                    if let self, let template {
 +                        template.updateSections(self.makeQueueSections(player: player, template: template))
@@ -2079,7 +2085,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func pushPlaylistDetail(_ playlist: Playlist) {
          guard let interfaceController else { return }
          let template = CPListTemplate(title: playlist.name, sections: [])
-@@ -356,73 +1324,613 @@
+@@ -356,73 +1325,613 @@
  
          Task { [weak self, weak template] in
              do {
@@ -2330,7 +2336,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        sonicoveCarPlayLog("search: q='\(trimmed)' platform=\(platform.rawValue)")
 +        Task { [weak self, weak template] in
 +            guard let self else { return }
-+            let songs = await self.carPlaySearchSongs(keyword: trimmed, platform: platform, limit: 30)
++            let songs = await self.carPlaySearchSongs(keyword: trimmed, platform: platform, limit: 100)
 +            guard generation == self.searchGeneration else { return }
 +            guard !songs.isEmpty else {
 +                template?.updateSections([CPListSection(items: [
@@ -2703,17 +2709,17 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    private func carPlayDiscoverHotSongs(platform: SearchProvider) async -> [Song] {
 +        switch platform {
 +        case .netease:
-+            return (try? await NetEaseAPI.shared.search(keyword: "热门歌曲", limit: 30)) ?? []
++            return (try? await NetEaseAPI.shared.search(keyword: "热门歌曲", limit: 50)) ?? []
 +        case .qq:
-+            return (try? await QQMusicAPI.shared.recommendSongs(limit: 30)) ?? []
++            return (try? await QQMusicAPI.shared.recommendSongs(limit: 100)) ?? []
 +        case .kugou:
-+            return (try? await KugouMusicAPI.shared.searchSongs(keyword: "热门歌曲", limit: 30)) ?? []
++            return (try? await KugouMusicAPI.shared.searchSongs(keyword: "热门歌曲", limit: 100)) ?? []
 +        case .kuwo:
-+            return (try? await AdditionalCatalogSearchAPI.searchKuwo(keyword: "热门歌曲", limit: 30)) ?? []
++            return (try? await AdditionalCatalogSearchAPI.searchKuwo(keyword: "热门歌曲", limit: 60)) ?? []
 +        case .migu:
-+            return (try? await AdditionalCatalogSearchAPI.searchMigu(keyword: "热门歌曲", limit: 30)) ?? []
++            return (try? await AdditionalCatalogSearchAPI.searchMigu(keyword: "热门歌曲", limit: 60)) ?? []
 +        case .qishui:
-+            return (try? await QishuiService.searchSongs(keyword: "热门歌曲", limit: 30)) ?? []
++            return (try? await QishuiService.searchSongs(keyword: "热门歌曲", limit: 60)) ?? []
 +        }
 +    }
 +
@@ -2745,7 +2751,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
      private func setArtwork(for item: CPListItem, url: URL?) {
          guard let url else { return }
-@@ -430,11 +1938,66 @@
+@@ -430,11 +1939,66 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -7470,7 +7476,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +            guard let self else { return }
 +            // 0.0.78：一页只有 6 首 → 循环补到后面至少 12 首（单次最多补 24 首），别刚续完又见底
 +            var total = 0
-+            while !Task.isCancelled, self.upcomingQueue.count < self.qishuiFeedAheadMinimum + 6, total < 24 {
++            while !Task.isCancelled, self.upcomingQueue.count < 18, total < 36 {
 +                let added = await self.loadMoreQishuiFeed(automatic: true)
 +                if added == 0 { break }
 +                total += added
@@ -13040,8 +13046,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.78"
-+        CURRENT_PROJECT_VERSION: "78"
++        MARKETING_VERSION: "0.0.79"
++        CURRENT_PROJECT_VERSION: "79"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
