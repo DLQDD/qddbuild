@@ -2224,7 +2224,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func pushPlaylistDetail(_ playlist: Playlist) {
          guard let interfaceController else { return }
          let template = CPListTemplate(title: playlist.name, sections: [])
-@@ -356,73 +1357,624 @@
+@@ -356,73 +1357,628 @@
  
          Task { [weak self, weak template] in
              do {
@@ -2840,7 +2840,11 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            if category.id == PlaylistSquareCategory.all.id {
 +                return (try? await AdditionalCatalogSearchAPI.kuwoRecommendedPlaylists(limit: 30)) ?? []
 +            }
-+            return (try? await AdditionalCatalogSearchAPI.searchKuwoPlaylists(keyword: keyword, limit: 30)) ?? []
++            // 0.0.85：分类歌单搜不到就退回官网实时推荐歌单，避免分类里空白
++            if let list = try? await AdditionalCatalogSearchAPI.searchKuwoPlaylists(keyword: keyword, limit: 30), !list.isEmpty {
++                return list
++            }
++            return (try? await AdditionalCatalogSearchAPI.kuwoRecommendedPlaylists(limit: 30)) ?? []
 +        case .migu:
 +            if category.id == PlaylistSquareCategory.all.id {
 +                return (try? await AdditionalCatalogSearchAPI.miguOfficialPlaylists(limit: 30)) ?? []
@@ -2901,7 +2905,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
      private func setArtwork(for item: CPListItem, url: URL?) {
          guard let url else { return }
-@@ -430,11 +1982,66 @@
+@@ -430,11 +1986,66 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -5304,7 +5308,70 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          let target = max(limit, 1)
          let upstream = (try? await upstreamRankSongs(rankID: rankID, limit: target)) ?? []
          if !upstream.isEmpty {
-@@ -1332,16 +1337,17 @@
+@@ -1114,24 +1119,36 @@
+         }
+     }
+ 
+-    /// 酷狗歌单广场分类，参考酷狗移动端使用的 pubsongs 分类接口。
++    /// 0.0.85：酷狗官方分类接口 /pubsongs/v1/get_tags_by_type 已整体 404（v1/v2 各种路由全挂），
++    /// 发现页「分类」只剩「全部」→ 没内容。改为：先试官方接口，失败就用实测有效的
++    /// special_recommend categoryid（每个都验证过有实时歌单）兜底。
++    private static let fallbackPlaylistTags: [(id: Int, name: String)] = [
++        (72, "华语"), (9, "流行"), (83, "民谣"), (49, "电子"), (20, "英文"),
++        (19, "粤语"), (42, "伤感"), (13, "怀旧"), (12, "经典老歌"), (34, "轻音乐"),
++        (30, "R&B"), (10, "DJ"), (11, "中国风"), (23, "韩语"), (29, "燃向")
++    ]
++
+     func playlistCategories() async throws -> [PlaylistSquareCategory] {
+-        let response = try await gatewayRequest(
++        if let response = try? await gatewayRequest(
+             "/pubsongs/v1/get_tags_by_type",
+             method: "POST",
+             data: ["tag_type": "collection", "tag_id": 0, "source": 3],
+             headers: ["x-router": "specialrec.service.kugou.com"]
+-        )
+-        let rows = Self.deepArrays(response.json, names: ["tags", "tag", "categories", "data", "list", "son"])
+-        var result: [PlaylistSquareCategory] = [.all]
+-        var seen = Set<String>([PlaylistSquareCategory.all.id])
+-        for item in rows {
+-            let id = Self.int(item["tag_id"] ?? item["tagid"] ?? item["category_id"] ?? item["id"])
+-            let name = Self.clean(Self.string(item["tag_name"] ?? item["tagname"] ?? item["category_name"] ?? item["name"]))
+-            guard id > 0, !name.isEmpty, seen.insert("kg-\(id)").inserted else { continue }
+-            result.append(PlaylistSquareCategory(id: "kg-\(id)", name: name, remoteID: id))
+-        }
+-        return result
++        ) {
++            let rows = Self.deepArrays(response.json, names: ["tags", "tag", "categories", "data", "list", "son"])
++            var result: [PlaylistSquareCategory] = [.all]
++            var seen = Set<String>([PlaylistSquareCategory.all.id])
++            for item in rows {
++                let id = Self.int(item["tag_id"] ?? item["tagid"] ?? item["category_id"] ?? item["id"])
++                let name = Self.clean(Self.string(item["tag_name"] ?? item["tagname"] ?? item["category_name"] ?? item["name"]))
++                guard id > 0, !name.isEmpty, seen.insert("kg-\(id)").inserted else { continue }
++                result.append(PlaylistSquareCategory(id: "kg-\(id)", name: name, remoteID: id))
++            }
++            if result.count > 1 { return result }
++        }
++        return [.all] + Self.fallbackPlaylistTags.map { tag in
++            PlaylistSquareCategory(id: "kg-\(tag.id)", name: tag.name, remoteID: tag.id)
++        }
+     }
+ 
+     /// 酷狗分类歌单。分类为 0 时与主页默认推荐使用同一条链路。
+@@ -1139,7 +1156,11 @@
+         if categoryID == 0 {
+             return try await recommendPlaylists(limit: limit)
+         }
+-        return try await upstreamRecommendPlaylists(limit: limit, categoryID: categoryID)
++        // 0.0.85：分类歌单拿不到就退回官方推荐，避免发现页分类里是空的
++        if let list = try? await upstreamRecommendPlaylists(limit: limit, categoryID: categoryID), !list.isEmpty {
++            return list
++        }
++        return (try? await upstreamRecommendPlaylists(limit: limit)) ?? []
+     }
+ 
+     private func upstreamRecommendPlaylists(limit: Int, categoryID: Int = 0) async throws -> [Playlist] {
+@@ -1332,16 +1353,17 @@
      private func modernPlaylistSongs(globalCollectionID: String) async throws -> [Song] {
          let pageSize = 300
          let maxSongs = 10_000
@@ -5324,7 +5391,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
                      "plat": "1",
                      "type": "1",
                      "mode": "1",
-@@ -1357,16 +1363,21 @@
+@@ -1357,16 +1379,21 @@
              )
              let batch = raw.compactMap(Self.mapCompleteTrack)
              SonicoveLogger.shared.log(
@@ -5349,7 +5416,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
  
          SonicoveLogger.shared.log(
              "酷狗新版歌单歌曲：globalID=\(globalCollectionID) 最终返回 \(result.count) 首",
-@@ -1375,14 +1386,14 @@
+@@ -1375,14 +1402,14 @@
          return result
      }
  
@@ -5366,7 +5433,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
             let completed = try? await completePlaybackMetadata(for: song) {
              primary = completed.kugouHash ?? primary
              qualityHashes = completed.kugouQualityHashes ?? qualityHashes
-@@ -1390,16 +1401,16 @@
+@@ -1390,16 +1417,16 @@
              albumId = completed.kugouAlbumId ?? albumId
              SonicoveLogger.shared.log("酷狗播放元数据补齐：\(song.name) hash=\((primary ?? "").isEmpty ? "无" : "有") albumAudioId=\(albumAudioId ?? "")", level: .debug)
          }
@@ -5386,7 +5453,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          let auth = KugouMusicAuth.shared
          let vipTypes = Self.vipTypeCandidates(auth.vipType, loggedIn: auth.isLoggedIn)
          var lastCode = 0
-@@ -1414,17 +1425,19 @@
+@@ -1414,17 +1441,19 @@
                  SonicoveLogger.shared.log("酷狗 KuGouMusicApi 播放地址命中：hash=\(hash.prefix(8))", level: .debug)
                  return url
              }
@@ -5416,7 +5483,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
                  }
              }
              // 酷狗新版客户端使用 v5/url。旧版 i/v2 在部分新曲和会员曲目上
-@@ -1442,10 +1455,13 @@
+@@ -1442,10 +1471,13 @@
                      return url
                  }
              }
@@ -5434,7 +5501,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          }
          let vipTypeText = vipTypes.map(String.init).joined(separator: "/")
          SonicoveLogger.shared.log("酷狗播放地址为空：hash候选=\(hashes.count) vipType=\(vipTypeText) 已登录=\(auth.isLoggedIn ? "是" : "否") token=\(auth.token.isEmpty ? "无" : "有") dfid=\(auth.dfid.isEmpty ? "无" : "有") status=\(lastStatus) code=\(lastCode)", level: .debug)
-@@ -1746,7 +1762,16 @@
+@@ -1746,7 +1778,16 @@
          let isKRC = integer(first["krctype"]) == 1 && integer(first["contenttype"]) != 1
          let raw = await download(isKRC ? "krc" : "lrc")
          if isKRC, let raw, let decoded = Self.decodeKRC(raw) {
@@ -5452,7 +5519,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          }
          if isKRC, let lrcData = await download("lrc"),
             let lrc = String(data: lrcData, encoding: .utf8), !lrc.isEmpty {
-@@ -1754,6 +1779,35 @@
+@@ -1754,6 +1795,35 @@
          }
          let lrc = raw.flatMap { String(data: $0, encoding: .utf8) } ?? ""
          return LyricPayload(lrc: lrc, krc: nil)
@@ -5488,7 +5555,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
      }
  
      private static func decodeKRC(_ data: Data) -> (lrc: String, krc: String?)? {
-@@ -2251,6 +2305,9 @@
+@@ -2251,6 +2321,9 @@
  
      private static func mapCompleteTrack(_ raw: [String: Any]) -> Song? {
          var normalized = raw
@@ -5498,7 +5565,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          if normalized["singername"] == nil,
             let authors = raw["authors"] as? [[String: Any]] {
              let names = authors.compactMap { author -> String? in
-@@ -2259,16 +2316,27 @@
+@@ -2259,16 +2332,27 @@
              }
              if !names.isEmpty { normalized["singername"] = names.joined(separator: " / ") }
          }
@@ -5531,7 +5598,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          normalized["pay_type"] = raw["PayType"] ?? raw["Privilege"] ?? raw["pay_type"]
          normalized["feetype"] = raw["FeeType"] ?? raw["feetype"]
          normalized["privilege"] = raw["Privilege"] ?? raw["privilege"]
-@@ -2326,7 +2394,11 @@
+@@ -2326,7 +2410,11 @@
              string(raw["pic"] ?? raw["img"] ?? raw["image"] ?? raw["cover"] ?? raw["album_sizable_cover"] ?? raw["sizable_cover"] ?? trans["union_cover"])
                  .replacingOccurrences(of: "{size}", with: "300")
          )
@@ -5544,7 +5611,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          let seconds = durRaw > 1000 ? durRaw / 1000.0 : durRaw
          return Song(
              id: stable,
-@@ -2414,11 +2486,43 @@
+@@ -2414,11 +2502,43 @@
      }
  
      private static func qualityHashes(raw: [String: Any], trans: [String: Any]) -> [String: String] {
@@ -5592,7 +5659,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          ]
          var result: [String: String] = [:]
          for (key, value) in values where !value.isEmpty {
-@@ -2427,8 +2531,25 @@
+@@ -2427,8 +2547,25 @@
          return result
      }
  
@@ -13196,8 +13263,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.84"
-+        CURRENT_PROJECT_VERSION: "84"
++        MARKETING_VERSION: "0.0.85"
++        CURRENT_PROJECT_VERSION: "85"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
