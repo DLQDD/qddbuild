@@ -9526,13 +9526,16 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      // MARK: - 播放历史与统计
-@@ -2423,11 +2877,13 @@
+@@ -2423,11 +2877,16 @@
              return
          }
          guard let song = currentSong else { return }
 +        LockScreenLyricsManager.shared.update(song: song, progress: progress)
          let sameSong = nowPlayingSongKey == song.identityKey
 +        let texts = nowPlayingTexts(for: song)
++        if isCarPlayNowPlayingActive {
++            sonicoveCarPlayLog("nowplaying texts: title=\(texts.title) artist=\(texts.artist) album=\(texts.album)")
++        }
          var info: [String: Any] = [
 -            MPMediaItemPropertyTitle: song.name,
 -            MPMediaItemPropertyArtist: song.artists,
@@ -9543,7 +9546,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              MPMediaItemPropertyPlaybackDuration: max(duration, song.duration),
              MPNowPlayingInfoPropertyElapsedPlaybackTime: progress,
              MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? rate : 0.0,
-@@ -2473,6 +2929,56 @@
+@@ -2473,6 +2932,61 @@
          publishNowPlayingInfo()
      }
  
@@ -9560,6 +9563,9 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +        nowPlayingInfo[MPMediaItemPropertyTitle] = texts.title
 +        nowPlayingInfo[MPMediaItemPropertyArtist] = texts.artist
 +        nowPlayingInfo[MPMediaItemPropertyAlbumTitle] = texts.album
++        if isCarPlayNowPlayingActive {
++            sonicoveCarPlayLog("nowplaying lyric: title=\(texts.title) artist=\(texts.artist) album=\(texts.album)")
++        }
 +        return true
 +    }
 +
@@ -9570,37 +9576,39 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +        return AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .carAudio }
 +    }
 +
-+    /// 0.0.90：CarPlay 的「正在播放」页只有 标题 / 歌手 / 专辑 三个文字位，
-+    /// 但标题位支持两行（CarPlayUI 的 CPUISongDetailsView 在标题够长时会把 titleLabel 行数放到 2）。
-+    /// 接车机时排成四行：标题位 = 歌词(第1行) + 歌名 · 歌手(第2行)，歌手位 = 专辑(第3行)，
-+    /// 专辑位 = 当前实际音质(第4行，单独一行只显示音质)。
++    /// 0.0.90/0.0.91：CarPlay 的「正在播放」页只有 标题 / 歌手 / 专辑 三个文字位；
++    /// 0.0.91 用户实测车机标题位只渲染 1 行（不会为第 2 行加高），所以不再依赖标题换行：
++    /// 标题位 = 当前歌词（没有歌词时 = 歌名），歌手位 = 歌名 · 歌手（没有歌词时 = 歌手），
++    /// 专辑位 = 专辑 · 当前实际音质（音质直接拼在专辑后面，任何车型都看得到）。
 +    /// 手机锁屏 / 控制中心保持原来的「歌词 / 歌名 · 歌手 / 专辑」。
 +    private func nowPlayingTexts(for song: Song) -> (title: String, artist: String, album: String) {
 +        let locked = LockScreenLyricsManager.shared.nowPlayingTitleAndArtist(for: song)
-+        let quality = activeQualityLabel.trimmingCharacters(in: .whitespacesAndNewlines)
 +        guard isCarPlayNowPlayingActive else {
 +            return (locked.title, locked.artist, song.album)
 +        }
-+        let songLine = song.artists.isEmpty ? song.name : "\(song.name) · \(song.artists)"
-+        let hasLyric = !locked.title.isEmpty && locked.title != song.name
-+        if hasLyric {
-+            return (
-+                title: locked.title + "\n" + songLine,
-+                artist: song.album,
-+                album: quality
-+            )
++        let quality = activeQualityLabel.trimmingCharacters(in: .whitespacesAndNewlines)
++        let baseAlbum = song.album.trimmingCharacters(in: .whitespacesAndNewlines)
++        let albumText: String
++        if quality.isEmpty {
++            albumText = baseAlbum
++        } else if baseAlbum.isEmpty {
++            albumText = quality
++        } else if baseAlbum.contains(quality) {
++            albumText = baseAlbum
++        } else {
++            albumText = "\(baseAlbum) · \(quality)"
 +        }
 +        return (
-+            title: song.name,
-+            artist: songLine,
-+            album: quality.isEmpty ? song.album : quality
++            title: locked.title,
++            artist: locked.artist,
++            album: albumText
 +        )
 +    }
 +
      /// 混音播放时只更新锁屏所需的轻量字段，避免重复下载或解码封面。
      /// 系统的 Now Playing 信息是全局单例，其他音乐 App 播放后需要重新声明当前内容。
      private func refreshNowPlayingOwnership() {
-@@ -2484,6 +2990,10 @@
+@@ -2484,6 +2998,10 @@
          nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
          nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? rate : 0.0
          nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = max(duration, song.duration)
@@ -9611,7 +9619,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? song.coverURL,
             let cached = Self.nowPlayingArtworkCache.object(forKey: artworkURL as NSURL) {
              nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
-@@ -2495,6 +3005,24 @@
+@@ -2495,6 +3013,24 @@
          guard nowPlayingEnabled, !nowPlayingInfo.isEmpty else { return }
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
          MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
@@ -9636,7 +9644,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func clearNowPlayingInfo() {
-@@ -2503,6 +3031,7 @@
+@@ -2503,6 +3039,7 @@
          nowPlayingInfo = [:]
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
          MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -9644,7 +9652,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func setupRemoteCommands() {
-@@ -2556,6 +3085,50 @@
+@@ -2556,6 +3093,50 @@
              self?.performOnMain { [weak self] in self?.seek(to: event.positionTime) }
              return .success
          }
@@ -13695,8 +13703,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.90"
-+        CURRENT_PROJECT_VERSION: "90"
++        MARKETING_VERSION: "0.0.91"
++        CURRENT_PROJECT_VERSION: "91"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
