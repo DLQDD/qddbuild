@@ -4063,7 +4063,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
                  .padding(.bottom, 10)
  
 -            Spacer(minLength: 8)
-+            if showLyricPreview && !lyrics.isEmpty {
++            if showLyricPreview && (!lyrics.isEmpty || !player.activeQualityLabel.isEmpty) {
 +                CodaMiniLyricsPreview(lyrics: lyrics, clock: clock) {
 +                    SonicoveHaptics.tap()
 +                    showLyrics = true
@@ -4277,7 +4277,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
              transportButton(icon: repeatIcon, size: 18 * glyphScale, active: repeatActive) {
                  player.togglePlayMode()
              }
-@@ -731,3 +790,53 @@
+@@ -731,3 +790,60 @@
          uiView.showsRouteButton = false
      }
  }
@@ -4312,6 +4312,13 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
 +                            .lineLimit(1)
 +                            .minimumScaleFactor(0.72)
 +                    }
++                    // 0.0.87：歌词预览第 4 行 —— 只显示当前实际播放音质（不可点、不换音质）
++                    // 始终占位，避免音质解析完成后歌词区高度跳动
++                    Text(player.activeQualityLabel.isEmpty ? " " : player.activeQualityLabel)
++                        .font(.system(size: 12, weight: .medium))
++                        .foregroundStyle(.white.opacity(0.55))
++                        .lineLimit(1)
++                        .minimumScaleFactor(0.72)
 +                }
 +                .frame(maxWidth: .infinity)
 +            }
@@ -13488,8 +13495,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.86"
-+        CURRENT_PROJECT_VERSION: "86"
++        MARKETING_VERSION: "0.0.87"
++        CURRENT_PROJECT_VERSION: "87"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
