@@ -8477,7 +8477,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +        while qishuiPrefetchRunners.count < Self.qishuiPrefetchConcurrency, !qishuiPrefetchQueue.isEmpty {
 +            let token = UUID()
 +            let generation = qishuiPrefetchGeneration
-+            let runner = Task { @MainActor [weak self] in
++            let runner: Task<Void, Never> = Task { @MainActor [weak self] in
 +                await self?.runQishuiPrefetchRunner(token: token, generation: generation)
 +            }
 +            qishuiPrefetchRunners[token] = runner
