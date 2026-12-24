@@ -1,3 +1,32 @@
-/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/CarPlaySupport.swift:1380:38: error: value of type 'SearchProvider' has no member 'songSource'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/Components.swift:396:21: error: cannot find 'GlassEffectContainer' in scope
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/Components.swift:388:9: error: generic parameter 'V' could not be inferred
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/Components.swift:525:17: error: cannot find 'GlassEffectContainer' in scope
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/Components.swift:528:26: error: value of type 'some View' has no member 'glassEffect'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/Components.swift:528:39: error: cannot infer contextual base in reference to member 'clear'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/Components.swift:528:51: error: cannot infer contextual base in reference to member 'rect'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/DiscoverView.swift:1688:13: error: cannot find 'GlassEffectContainer' in scope
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/DiscoverView.swift:1690:22: error: value of type 'some View' has no member 'glassEffect'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/DiscoverView.swift:1690:35: error: cannot infer contextual base in reference to member 'regular'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/DiscoverView.swift:1690:49: error: cannot infer contextual base in reference to member 'rect'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlayerView.swift:3533:21: error: cannot find 'GlassEffectContainer' in scope
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlayerView.swift:3536:30: error: value of type '_ShapeView<Circle, Color>' has no member 'glassEffect'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlayerView.swift:3537:44: error: cannot infer contextual base in reference to member 'regular'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlayerView.swift:3537:58: error: cannot infer contextual base in reference to member 'white'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/ProfileView.swift:4409:17: error: cannot find 'GlassEffectContainer' in scope
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/ProfileView.swift:4412:26: error: value of type '_ShapeView<RoundedRectangle, Color>' has no member 'glassEffect'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/ProfileView.swift:4412:39: error: cannot infer contextual base in reference to member 'clear'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/ProfileView.swift:4412:51: error: cannot infer contextual base in reference to member 'rect'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/RootView.swift:1174:6: error: generic parameter 'T' could not be inferred
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/RootView.swift:1174:18: error: cannot infer key path type from context; consider explicitly specifying a root type
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/RootView.swift:487:10: error: value of type 'some View' has no member 'tabBarMinimizeBehavior'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/RootView.swift:487:80: error: cannot infer contextual base in reference to member 'never'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/RootView.swift:534:10: error: value of type 'some View' has no member 'tabBarMinimizeBehavior'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/RootView.swift:534:80: error: cannot infer contextual base in reference to member 'never'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/RootView.swift:689:21: error: cannot find 'GlassEffectContainer' in scope
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/RootView.swift:692:30: error: value of type '_ShapeView<Rectangle, Color>' has no member 'glassEffect'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/RootView.swift:692:43: error: cannot infer contextual base in reference to member 'regular'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/RootView.swift:692:57: error: cannot infer contextual base in reference to member 'rect'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/RootView.swift:1156:21: error: value of type 'MiniPlayerAccessoryModifier.Content' (aka '_ViewModifier_Content<MiniPlayerAccessoryModifier>') has no member 'tabViewBottomAccessory'
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/SonicoveEqualizer.swift:261:13: error: cannot convert value of type 'UnsafeMutablePointer<MTAudioProcessingTap?>' to expected argument type 'UnsafeMutablePointer<Unmanaged<MTAudioProcessingTap>?>'
 ** BUILD FAILED **
 The following build commands failed:
