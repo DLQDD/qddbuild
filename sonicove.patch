@@ -5178,7 +5178,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      // MARK: - 排行榜（竖排行列表）
-@@ -1995,10 +1920,118 @@
+@@ -1995,10 +1920,119 @@
          playlistsExpanded = false
      }
  
@@ -5206,7 +5206,8 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +                                        url: mode.iconURL,
 +                                        systemName: mode.systemIcon,
 +                                        size: 24,
-+                                        template: mode.iconTemplate
++                                        template: mode.iconTemplate,
++                                        localImage: BundledModeIcons.image(mode.localIcon)
 +                                    )
 +                                    .foregroundStyle(Color.sonicoveLabel.opacity(0.92))
 +                                    Spacer(minLength: 0)
@@ -5297,7 +5298,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
          guard !homeRenderingPaused else { return }
          // 汽水音乐由内嵌的 QishuiDiscoverView 自行加载，这里只负责传递刷新信号。
          if source == .qishui {
-@@ -2357,7 +2390,8 @@
+@@ -2357,7 +2391,8 @@
                      title: name,
                      subtitle: "QQ音乐",
                      countText: "\(tracks.count) 首",
@@ -5307,7 +5308,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2377,14 +2411,14 @@
+@@ -2377,14 +2412,14 @@
      }
  
      @MainActor
@@ -5324,7 +5325,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2471,6 +2505,7 @@
+@@ -2471,6 +2506,7 @@
                      }
                      .sonicoveScrollContentBackgroundHidden()
                      .listStyle(.plain)
@@ -5332,7 +5333,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  }
              }
              }
-@@ -2704,7 +2739,8 @@
+@@ -2704,7 +2740,8 @@
                      title: sonicoveChartName(topList.name),
                      subtitle: "网易云音乐",
                      countText: "\(tracks.count) 首 · \(sonicoveChartSubtitle(topList.updateFrequency))",
@@ -5342,7 +5343,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2750,14 +2786,14 @@
+@@ -2750,14 +2787,14 @@
      }
  
      @MainActor
@@ -5359,7 +5360,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2824,7 +2860,8 @@
+@@ -2824,7 +2861,8 @@
                      title: topList.name,
                      subtitle: "酷狗音乐",
                      countText: "\(tracks.count) 首",
@@ -5369,7 +5370,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2873,14 +2910,14 @@
+@@ -2873,14 +2911,14 @@
      }
  
      @MainActor
@@ -5386,7 +5387,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2888,7 +2925,7 @@
+@@ -2888,7 +2926,7 @@
              errorMessage = nil
          }
          do {
@@ -6668,7 +6669,7 @@ diff --git a/Sonicove/ListeningModes.swift b/Sonicove/ListeningModes.swift
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/ListeningModes.swift
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,267 @@
 +//
 +//  ListeningModes.swift
 +//  Sonicove
@@ -6678,6 +6679,7 @@ new file mode 100644
 +
 +import Foundation
 +import SwiftUI
++import UIKit
 +
 +/// 汽水官方听歌模式字形图（白色线性图标，来自官方接口 /luna/pc/feed/mode 的 url_info）。
 +enum QishuiGlyphs {
@@ -6741,6 +6743,28 @@ new file mode 100644
 +    }
 +}
 +
++/// 0.0.96：从官方 App 安装包里抠出来的入口图标（内嵌 base64，离线也能显示）。
++enum BundledModeIcons {
++    private static let encoded: [String: String] = [
++        "kuwo.daily": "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"
++    ]
++
++    private static let decoded: [String: UIImage] = {
++        var out: [String: UIImage] = [:]
++        for (key, value) in encoded {
++            if let data = Data(base64Encoded: value), let image = UIImage(data: data) {
++                out[key] = image
++            }
++        }
++        return out
++    }()
++
++    static func image(_ key: String?) -> UIImage? {
++        guard let key else { return nil }
++        return decoded[key]
++    }
++}
++
 +/// 非汽水平台的听歌模式入口。
 +struct PlatformListeningMode: Identifiable, Hashable {
 +    enum Kind: Hashable {
@@ -6757,6 +6781,8 @@ new file mode 100644
 +    let iconURL: URL?
 +    /// true：单色字形图（按前景色着色）；false：官方彩色图原样显示
 +    let iconTemplate: Bool
++    /// 0.0.96：本地内嵌的官方图标 key（BundledModeIcons），有值时优先显示
++    let localIcon: String? = nil
 +}
 +
 +enum PlatformListeningModes {
@@ -6786,7 +6812,9 @@ new file mode 100644
 +        case .kugou:
 +            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: nil, iconTemplate: false))
 +            list.append(.init(id: "personalFM", title: "私人漫游", kind: .personalFM, systemIcon: "wave.3.right.circle.fill", iconURL: nil, iconTemplate: false))
-+        case .qq, .kuwo, .migu:
++        case .kuwo:
++            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: nil, iconTemplate: false, localIcon: "kuwo.daily"))
++        case .qq, .migu:
 +            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: nil, iconTemplate: false))
 +        case .qishui:
 +            break
@@ -12850,7 +12878,7 @@ diff --git a/Sonicove/RemoteIcon.swift b/Sonicove/RemoteIcon.swift
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/RemoteIcon.swift
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,127 @@
 +//
 +//  RemoteIcon.swift
 +//  Sonicove
@@ -12933,21 +12961,23 @@ new file mode 100644
 +    var systemName: String = "waveform"
 +    var size: CGFloat = 22
 +    var template: Bool = true
++    /// 0.0.96：本地内嵌官方图标（有值时直接显示，不走网络）
++    var localImage: UIImage? = nil
 +
 +    @State private var image: UIImage?
 +
 +    var body: some View {
 +        Group {
-+            if let image {
++            if let shown = localImage ?? image {
 +                if template {
-+                    Image(uiImage: image)
++                    Image(uiImage: shown)
 +                        .renderingMode(.template)
 +                        .resizable()
 +                        .interpolation(.high)
 +                        .scaledToFit()
 +                        .frame(width: size, height: size)
 +                } else {
-+                    Image(uiImage: image)
++                    Image(uiImage: shown)
 +                        .resizable()
 +                        .interpolation(.high)
 +                        .scaledToFit()
@@ -14942,8 +14972,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.95"
-+        CURRENT_PROJECT_VERSION: "95"
++        MARKETING_VERSION: "0.0.96"
++        CURRENT_PROJECT_VERSION: "96"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
