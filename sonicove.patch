@@ -1945,7 +1945,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +            sections.append(CPListSection(items: [item], header: "听歌模式", sectionIndexTitle: nil))
 +        } else {
 +            // 0.0.95：其它平台也提供听歌模式（场景歌单），入口图标用官方字形图。
-+            let sceneCount = QishuiGlyphs.titles.count
++            let sceneCount = PlatformListeningModes.scenes.count
 +            let modeItem = CPListItem(text: "听歌模式", detailText: "\(sceneCount) 个场景")
 +            setRemoteIcon(for: modeItem, url: QishuiGlyphs.icon("专注模式"), fallbackSystemName: "waveform")
 +            modeItem.handler = { [weak self] _, completion in
@@ -2323,7 +2323,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func pushPlaylistDetail(_ playlist: Playlist) {
          guard let interfaceController else { return }
          let template = CPListTemplate(title: playlist.name, sections: [])
-@@ -356,85 +1396,1221 @@
+@@ -356,85 +1396,1218 @@
  
          Task { [weak self, weak template] in
              do {
@@ -3080,14 +3080,11 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +
 +    private func pushPlatformSceneList(_ platform: SearchProvider) {
 +        guard let interfaceController else { return }
-+        let modes = PlatformListeningModes.modes(for: platform, neteaseIcons: [:])
-+        let items: [CPListItem] = modes.map { mode in
-+            let item = CPListItem(text: mode.title, detailText: nil)
-+            setRemoteIcon(for: item, url: mode.iconURL, fallbackSystemName: mode.systemIcon)
++        let items: [CPListItem] = PlatformListeningModes.scenes.map { scene in
++            let item = CPListItem(text: scene.title, detailText: nil)
++            setRemoteIcon(for: item, url: QishuiGlyphs.icon(scene.title), fallbackSystemName: "waveform")
 +            item.handler = { [weak self] _, completion in
-+                if case .scene(let keyword) = mode.kind {
-+                    self?.playPlatformScene(platform: platform, keyword: keyword, title: mode.title)
-+                }
++                self?.playPlatformScene(platform: platform, keyword: scene.keyword, title: scene.title)
 +                completion()
 +            }
 +            return item
@@ -6744,23 +6741,6 @@ new file mode 100644
 +        let compact = key.replacingOccurrences(of: " ", with: "")
 +        return icons.first(where: { $0.key.replacingOccurrences(of: " ", with: "") == compact })?.value
 +    }
-+
-+    /// 0.0.97：汽水官方听歌模式标题（其它平台统一用汽水这版）。
-+    static let titles: [String] = icons.keys.sorted()
-+
-+    /// 标题 → 搜歌单关键词（大部分同名，个别沿用汽水短词）。
-+    static func searchKeyword(for title: String) -> String {
-+        switch title {
-+        case "深夜 EMO": return "深夜"
-+        case "专注模式": return "专注"
-+        case "助眠模式": return "助眠"
-+        case "动感健身": return "运动"
-+        case "通勤必听": return "通勤"
-+        case "Chill 放松": return "放松"
-+        case "打游戏": return "游戏"
-+        default: return title
-+        }
-+    }
 +}
 +
 +/// 0.0.96：从官方 App 安装包里抠出来的入口图标（内嵌 base64，离线也能显示）。
@@ -6819,20 +6799,37 @@ new file mode 100644
 +        ("打游戏", "游戏")
 +    ]
 +
-+    /// 0.0.97：所有平台统一用汽水那版听歌模式（汽水官方字形图标 + 同名场景歌单），
-+    /// 不再区分平台自己的「每日推荐 / 私人漫游 / 心动模式」入口。
 +    static func modes(for source: SearchProvider, neteaseIcons: [String: URL]) -> [PlatformListeningMode] {
 +        if source == .qishui { return [] }
-+        return QishuiGlyphs.titles.map { title in
-+            PlatformListeningMode(
-+                id: "scene-\(title)",
-+                title: title,
-+                kind: .scene(keyword: QishuiGlyphs.searchKeyword(for: title)),
-+                systemIcon: "waveform",
-+                iconURL: QishuiGlyphs.icon(title),
-+                iconTemplate: true
-+            )
++        var list: [PlatformListeningMode] = []
++        let dailyIcon = neteaseIcons["每日推荐"]
++        let fmIcon = neteaseIcons["私人FM"] ?? neteaseIcons["私人漫游"]
++        switch source {
++        case .netease:
++            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: dailyIcon, iconTemplate: false))
++            list.append(.init(id: "personalFM", title: "私人漫游", kind: .personalFM, systemIcon: "wave.3.right.circle.fill", iconURL: fmIcon, iconTemplate: false))
++            list.append(.init(id: "heartbeat", title: "心动模式", kind: .heartbeat, systemIcon: "heart.circle.fill", iconURL: nil, iconTemplate: false))
++        case .kugou:
++            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: nil, iconTemplate: false))
++            list.append(.init(id: "personalFM", title: "私人漫游", kind: .personalFM, systemIcon: "wave.3.right.circle.fill", iconURL: nil, iconTemplate: false))
++        case .kuwo:
++            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: nil, iconTemplate: false, localIcon: "kuwo.daily"))
++        case .qq, .migu:
++            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: nil, iconTemplate: false))
++        case .qishui:
++            break
 +        }
++        for scene in scenes {
++            list.append(.init(
++                id: "scene-\(scene.title)",
++                title: scene.title,
++                kind: .scene(keyword: scene.keyword),
++                systemIcon: "waveform",
++                iconURL: QishuiGlyphs.icon(scene.title),
++                iconTemplate: true
++            ))
++        }
++        return list
 +    }
 +}
 +
@@ -14975,8 +14972,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.97"
-+        CURRENT_PROJECT_VERSION: "97"
++        MARKETING_VERSION: "0.0.98"
++        CURRENT_PROJECT_VERSION: "98"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
