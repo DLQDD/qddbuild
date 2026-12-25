@@ -1914,7 +1914,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              completion()
          }
  
-@@ -190,83 +1051,106 @@
+@@ -190,83 +1051,96 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -1943,16 +1943,6 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +                completion()
 +            }
 +            sections.append(CPListSection(items: [item], header: "听歌模式", sectionIndexTitle: nil))
-+        } else {
-+            // 0.0.95：其它平台也提供听歌模式（场景歌单），入口图标用官方字形图。
-+            let sceneCount = PlatformListeningModes.scenes.count
-+            let modeItem = CPListItem(text: "听歌模式", detailText: "\(sceneCount) 个场景")
-+            setRemoteIcon(for: modeItem, url: QishuiGlyphs.icon("专注模式"), fallbackSystemName: "waveform")
-+            modeItem.handler = { [weak self] _, completion in
-+                self?.pushPlatformSceneList(platform)
-+                completion()
-+            }
-+            sections.append(CPListSection(items: [modeItem], header: nil, sectionIndexTitle: nil))
 +        }
 +
 +        if !charts.isEmpty {
@@ -2083,7 +2073,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -279,40 +1163,140 @@
+@@ -279,40 +1153,140 @@
          }
          roamingTemplate.updateSections([
              CPListSection(items: [start], header: "漫游播放", sectionIndexTitle: nil),
@@ -2249,7 +2239,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -324,8 +1308,14 @@
+@@ -324,8 +1298,14 @@
          return item
      }
  
@@ -2266,7 +2256,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          item.accessoryType = .none
          setArtwork(for: item, url: CustomSongCoverStore.shared.url(for: song) ?? song.coverURL)
          item.handler = { [weak self] _, completion in
-@@ -348,6 +1338,56 @@
+@@ -348,6 +1328,56 @@
          interfaceController.pushTemplate(template, animated: true, completion: nil)
      }
  
@@ -2323,7 +2313,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func pushPlaylistDetail(_ playlist: Playlist) {
          guard let interfaceController else { return }
          let template = CPListTemplate(title: playlist.name, sections: [])
-@@ -356,85 +1396,1218 @@
+@@ -356,85 +1386,1218 @@
  
          Task { [weak self, weak template] in
              do {
@@ -6669,7 +6659,7 @@ diff --git a/Sonicove/ListeningModes.swift b/Sonicove/ListeningModes.swift
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/ListeningModes.swift
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,257 @@
 +//
 +//  ListeningModes.swift
 +//  Sonicove
@@ -6818,16 +6808,6 @@ new file mode 100644
 +            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: nil, iconTemplate: false))
 +        case .qishui:
 +            break
-+        }
-+        for scene in scenes {
-+            list.append(.init(
-+                id: "scene-\(scene.title)",
-+                title: scene.title,
-+                kind: .scene(keyword: scene.keyword),
-+                systemIcon: "waveform",
-+                iconURL: QishuiGlyphs.icon(scene.title),
-+                iconTemplate: true
-+            ))
 +        }
 +        return list
 +    }
@@ -14972,8 +14952,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.98"
-+        CURRENT_PROJECT_VERSION: "98"
++        MARKETING_VERSION: "0.0.99"
++        CURRENT_PROJECT_VERSION: "99"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
