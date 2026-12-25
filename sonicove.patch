@@ -2313,7 +2313,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func pushPlaylistDetail(_ playlist: Playlist) {
          guard let interfaceController else { return }
          let template = CPListTemplate(title: playlist.name, sections: [])
-@@ -356,73 +1386,688 @@
+@@ -356,73 +1386,1091 @@
  
          Task { [weak self, weak template] in
              do {
@@ -2564,19 +2564,31 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        sonicoveCarPlayLog("search: q='\(trimmed)' platform=\(platform.rawValue)")
 +        Task { [weak self, weak template] in
 +            guard let self else { return }
-+            let songs = await self.carPlaySearchSongs(keyword: trimmed, platform: platform, limit: 100)
++            // 0.0.94：与 app 搜索一致 → 同时搜 单曲 / 专辑 / 歌手 / 歌单（各分类用 app 同一套接口）。
++            async let songsTask = self.carPlaySearchSongs(keyword: trimmed, platform: platform, limit: 100)
++            async let albumsTask = self.carPlaySearchAlbums(keyword: trimmed, platform: platform, limit: 100)
++            async let artistsTask = self.carPlaySearchArtists(keyword: trimmed, platform: platform, limit: 100)
++            async let playlistsTask = self.carPlaySearchPlaylists(keyword: trimmed, platform: platform, limit: 100)
++            let songs = await songsTask
++            let albums = await albumsTask
++            let artists = await artistsTask
++            let playlists = await playlistsTask
 +            guard generation == self.searchGeneration else { return }
-+            guard !songs.isEmpty else {
++            let sections = self.makeSearchResultSections(
++                keyword: trimmed,
++                songs: songs,
++                albums: albums,
++                artists: artists,
++                playlists: playlists
++            )
++            if sections.isEmpty {
 +                template?.updateSections([CPListSection(items: [
-+                    CPListItem(text: "没有找到相关歌曲", detailText: trimmed)
++                    CPListItem(text: "没有找到相关结果", detailText: trimmed)
 +                ])])
-+                return
++            } else {
++                template?.updateSections(sections)
 +            }
-+            let items = songs.enumerated().map { index, song in
-+                self.makeTrackItem(song, tracks: songs, startIndex: index)
-+            }
-+            template?.updateSections([CPListSection(items: items, header: "\(songs.count) 首", sectionIndexTitle: nil)])
-+            sonicoveCarPlayLog("search results: q='\(trimmed)' count=\(songs.count)")
++            sonicoveCarPlayLog("search results: q='\(trimmed)' songs=\(songs.count) albums=\(albums.count) artists=\(artists.count) playlists=\(playlists.count)")
 +        }
 +    }
 +
@@ -2595,6 +2607,397 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        case .qishui:
 +            return (try? await QishuiService.searchSongs(keyword: keyword, limit: limit)) ?? []
 +        }
++    }
++
++
++    // MARK: - 0.0.94 搜索结果跟 app 一致（单曲 / 专辑 / 歌手 / 歌单）
++
++    /// 搜索结果页四段：单曲 / 专辑 / 歌手 / 歌单，与 app 内搜索各分类的接口、顺序一致。
++    /// 每段先内联展示前若干条，超出时末尾补一行「查看全部」推进完整列表。
++    private func makeSearchResultSections(
++        keyword: String,
++        songs: [Song],
++        albums: [Album],
++        artists: [Artist],
++        playlists: [Playlist]
++    ) -> [CPListSection] {
++        var sections: [CPListSection] = []
++
++        if !songs.isEmpty {
++            let inlineLimit = 30
++            var items = Array(songs.prefix(inlineLimit)).enumerated().map { index, song in
++                makeTrackItem(song, tracks: songs, startIndex: index)
++            }
++            if songs.count > inlineLimit {
++                items.append(makeSeeAllItem(title: "查看全部单曲", detail: "\(songs.count) 首") { [weak self] in
++                    self?.pushTrackList(title: "单曲 · \(keyword)", tracks: songs)
++                })
++            }
++            sections.append(CPListSection(items: items, header: "单曲 · \(songs.count) 首", sectionIndexTitle: nil))
++        }
++
++        if !albums.isEmpty {
++            let inlineLimit = 20
++            var items = Array(albums.prefix(inlineLimit)).map { makeAlbumItem($0) }
++            if albums.count > inlineLimit {
++                items.append(makeSeeAllItem(title: "查看全部专辑", detail: "\(albums.count) 张") { [weak self] in
++                    self?.pushAlbumList(albums, title: "专辑 · \(keyword)")
++                })
++            }
++            sections.append(CPListSection(items: items, header: "专辑 · \(albums.count)", sectionIndexTitle: nil))
++        }
++
++        if !artists.isEmpty {
++            let inlineLimit = 20
++            var items = Array(artists.prefix(inlineLimit)).map { makeArtistItem($0) }
++            if artists.count > inlineLimit {
++                items.append(makeSeeAllItem(title: "查看全部歌手", detail: "\(artists.count) 位") { [weak self] in
++                    self?.pushArtistList(artists, title: "歌手 · \(keyword)")
++                })
++            }
++            sections.append(CPListSection(items: items, header: "歌手 · \(artists.count)", sectionIndexTitle: nil))
++        }
++
++        if !playlists.isEmpty {
++            let inlineLimit = 20
++            var items = Array(playlists.prefix(inlineLimit)).map { makePlaylistItem($0) }
++            if playlists.count > inlineLimit {
++                items.append(makeSeeAllItem(title: "查看全部歌单", detail: "\(playlists.count) 个") { [weak self] in
++                    self?.pushPlaylistList(playlists, title: "歌单 · \(keyword)")
++                })
++            }
++            sections.append(CPListSection(items: items, header: "歌单 · \(playlists.count)", sectionIndexTitle: nil))
++        }
++
++        return sections
++    }
++
++    private func makeSeeAllItem(title: String, detail: String, action: @escaping () -> Void) -> CPListItem {
++        let item = CPListItem(text: title, detailText: detail)
++        item.setImage(UIImage(systemName: "list.bullet"))
++        item.accessoryType = .disclosureIndicator
++        item.handler = { _, completion in
++            action()
++            completion()
++        }
++        return item
++    }
++
++    private func pushAlbumList(_ albums: [Album], title: String) {
++        guard let interfaceController, !albums.isEmpty else { return }
++        let items = albums.map { makeAlbumItem($0) }
++        let template = CPListTemplate(title: title, sections: [
++            CPListSection(items: items, header: "\(albums.count) 张专辑", sectionIndexTitle: nil)
++        ])
++        interfaceController.pushTemplate(template, animated: true, completion: nil)
++    }
++
++    private func pushArtistList(_ artists: [Artist], title: String) {
++        guard let interfaceController, !artists.isEmpty else { return }
++        let items = artists.map { makeArtistItem($0) }
++        let template = CPListTemplate(title: title, sections: [
++            CPListSection(items: items, header: "\(artists.count) 位歌手", sectionIndexTitle: nil)
++        ])
++        interfaceController.pushTemplate(template, animated: true, completion: nil)
++    }
++
++    private func pushPlaylistList(_ playlists: [Playlist], title: String) {
++        guard let interfaceController, !playlists.isEmpty else { return }
++        let items = playlists.map { makePlaylistItem($0) }
++        let template = CPListTemplate(title: title, sections: [
++            CPListSection(items: items, header: "\(playlists.count) 个歌单", sectionIndexTitle: nil)
++        ])
++        interfaceController.pushTemplate(template, animated: true, completion: nil)
++    }
++
++    private func makeAlbumItem(_ album: Album) -> CPListItem {
++        let item = CPListItem(text: album.name, detailText: album.artistName.isEmpty ? "专辑" : album.artistName)
++        item.accessoryType = .disclosureIndicator
++        setArtwork(for: item, url: album.coverURL)
++        item.handler = { [weak self] _, completion in
++            self?.pushAlbumDetail(album)
++            completion()
++        }
++        return item
++    }
++
++    private func makeArtistItem(_ artist: Artist) -> CPListItem {
++        let item = CPListItem(text: artist.name, detailText: "歌手")
++        item.accessoryType = .disclosureIndicator
++        setArtwork(for: item, url: artist.coverURL)
++        item.handler = { [weak self] _, completion in
++            self?.pushArtistDetail(artist)
++            completion()
++        }
++        return item
++    }
++
++    private func carPlaySearchAlbums(keyword: String, platform: SearchProvider, limit: Int) async -> [Album] {
++        switch platform {
++        case .netease:
++            return (try? await NetEaseAPI.shared.searchAlbums(keyword: keyword, limit: limit)) ?? []
++        case .qq:
++            return (try? await QQMusicAPI.shared.searchAlbums(keyword: keyword, limit: limit)) ?? []
++        case .kugou:
++            return (try? await KugouMusicAPI.shared.searchAlbums(keyword: keyword, limit: limit)) ?? []
++        case .kuwo:
++            return (try? await AdditionalCatalogSearchAPI.searchKuwoAlbums(keyword: keyword, limit: limit)) ?? []
++        case .migu:
++            return (try? await AdditionalCatalogSearchAPI.searchMiguAlbums(keyword: keyword, limit: limit)) ?? []
++        case .qishui:
++            return (try? await QishuiService.searchAlbums(keyword: keyword, limit: limit)) ?? []
++        }
++    }
++
++    private func carPlaySearchArtists(keyword: String, platform: SearchProvider, limit: Int) async -> [Artist] {
++        switch platform {
++        case .netease:
++            return (try? await NetEaseAPI.shared.searchArtists(keyword: keyword, limit: limit)) ?? []
++        case .qq:
++            return (try? await QQMusicAPI.shared.searchArtists(keyword: keyword, limit: limit)) ?? []
++        case .kugou:
++            return (try? await KugouMusicAPI.shared.searchArtists(keyword: keyword, limit: limit)) ?? []
++        case .kuwo:
++            return (try? await AdditionalCatalogSearchAPI.searchKuwoArtists(keyword: keyword, limit: limit)) ?? []
++        case .migu:
++            return (try? await AdditionalCatalogSearchAPI.searchMiguArtists(keyword: keyword, limit: limit)) ?? []
++        case .qishui:
++            return (try? await QishuiService.searchArtists(keyword: keyword, limit: limit)) ?? []
++        }
++    }
++
++    /// 与 app 搜索页 `livePlaylistSearch` 一致：QQ 歌单偶发空响应，重试一次。
++    private func carPlaySearchPlaylists(keyword: String, platform: SearchProvider, limit: Int) async -> [Playlist] {
++        if platform == .qq {
++            for attempt in 0..<2 {
++                let playlists = (try? await QQMusicAPI.shared.searchPlaylists(keyword: keyword, limit: limit)) ?? []
++                if !playlists.isEmpty || Task.isCancelled { return playlists }
++                if attempt == 0 {
++                    try? await Task.sleep(nanoseconds: 220_000_000)
++                }
++            }
++            return []
++        }
++        switch platform {
++        case .netease:
++            return (try? await NetEaseAPI.shared.searchPlaylists(keyword: keyword, limit: limit)) ?? []
++        case .kugou:
++            return (try? await AdditionalCatalogSearchAPI.searchKugouPlaylists(keyword: keyword, limit: limit)) ?? []
++        case .kuwo:
++            return (try? await AdditionalCatalogSearchAPI.searchKuwoPlaylists(keyword: keyword, limit: limit)) ?? []
++        case .migu:
++            return (try? await AdditionalCatalogSearchAPI.searchMiguPlaylists(keyword: keyword, limit: limit)) ?? []
++        case .qishui:
++            return (try? await QishuiService.searchPlaylists(keyword: keyword, limit: limit)) ?? []
++        default:
++            return []
++        }
++    }
++
++    /// 专辑 → 专辑曲目列表（与 app 专辑详情页同一套取法：直取专辑曲目，失败再按专辑名+歌手回退搜索并过滤）。
++    private func pushAlbumDetail(_ album: Album) {
++        guard let interfaceController else { return }
++        let template = CPListTemplate(title: album.name, sections: [])
++        template.emptyViewTitleVariants = ["正在加载专辑"]
++        interfaceController.pushTemplate(template, animated: true, completion: nil)
++        let cacheKey = "album-\(album.source.rawValue)-\(album.id)"
++        Task { [weak self, weak template] in
++            guard let self else { return }
++            let cachedSongs = DetailSongsCache.shared.cachedSongs(for: cacheKey)?.songs ?? []
++            let displayedCached = !cachedSongs.isEmpty
++            if displayedCached {
++                self.applyTrackList(to: template, tracks: cachedSongs)
++            }
++            let tracks = await self.carPlayAlbumSongs(album)
++            guard !Task.isCancelled else { return }
++            if !tracks.isEmpty {
++                DetailSongsCache.shared.save(tracks, for: cacheKey)
++                self.applyTrackList(to: template, tracks: tracks)
++                sonicoveCarPlayLog("search album: '\(album.name)' platform=\(album.source.rawValue) tracks=\(tracks.count)")
++            } else if !displayedCached {
++                template?.updateSections([CPListSection(items: [
++                    CPListItem(text: "未找到专辑歌曲", detailText: album.artistName)
++                ])])
++            }
++        }
++    }
++
++    private func applyTrackList(to template: CPListTemplate?, tracks: [Song]) {
++        guard let template, !tracks.isEmpty else { return }
++        let items = tracks.enumerated().map { index, song in
++            makeTrackItem(song, tracks: tracks, startIndex: index)
++        }
++        template.updateSections([CPListSection(items: items, header: "\(tracks.count) 首", sectionIndexTitle: nil)])
++    }
++
++    private func carPlayAlbumSongs(_ album: Album) async -> [Song] {
++        switch album.source {
++        case .netease:
++            var direct: [Song] = []
++            if let numericID = Int(album.id.replacingOccurrences(of: "netease-", with: "")), numericID > 0 {
++                direct = (try? await NetEaseAPI.shared.albumSongs(albumID: numericID)) ?? []
++            }
++            if !direct.isEmpty { return direct }
++        case .qq:
++            let direct = (try? await QQMusicAPI.shared.albumSongs(albumMID: album.id)) ?? []
++            if !direct.isEmpty { return direct }
++        case .kugou:
++            let direct = (try? await KugouMusicAPI.shared.albumSongs(albumID: album.id)) ?? []
++            if !direct.isEmpty { return direct }
++        case .kuwo, .migu, .qishui:
++            break
++        }
++        guard !carPlayNormalizedArtist(album.artistName).isEmpty else { return [] }
++        let artist = album.artistName.trimmingCharacters(in: .whitespacesAndNewlines)
++        let queries = [artist.isEmpty ? album.name : "\(artist) \(album.name)", album.name]
++        var tried = Set<String>()
++        for query in queries {
++            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
++            guard !trimmed.isEmpty, tried.insert(trimmed).inserted else { continue }
++            let songs: [Song]
++            switch album.source {
++            case .netease: songs = (try? await NetEaseAPI.shared.search(keyword: trimmed, limit: 100)) ?? []
++            case .qq: songs = (try? await QQMusicAPI.shared.searchSongs(keyword: trimmed, limit: 100)) ?? []
++            case .kugou: songs = (try? await KugouMusicAPI.shared.searchSongs(keyword: trimmed, limit: 100)) ?? []
++            case .kuwo: songs = (try? await AdditionalCatalogSearchAPI.searchKuwo(keyword: trimmed, limit: 100)) ?? []
++            case .migu: songs = (try? await AdditionalCatalogSearchAPI.searchMigu(keyword: trimmed, limit: 100)) ?? []
++            case .qishui: songs = (try? await QishuiService.searchSongs(keyword: trimmed, limit: 100)) ?? []
++            }
++            let matches = songs.filter { carPlayAlbumSongMatches($0, album: album) }
++            if !matches.isEmpty {
++                var seen = Set<String>()
++                return matches.filter { seen.insert($0.identityKey).inserted }
++            }
++        }
++        return []
++    }
++
++    private func carPlayAlbumSongMatches(_ song: Song, album: Album) -> Bool {
++        guard carPlayAlbumNamesMatch(song.album, album.name) else { return false }
++        guard !carPlayNormalizedArtist(album.artistName).isEmpty else { return true }
++        return carPlayArtistsMatch(expected: album.artistName, actual: song.artists)
++    }
++
++    private func carPlayNormalizedArtist(_ value: String) -> String {
++        value
++            .lowercased()
++            .replacingOccurrences(of: "（", with: "(")
++            .replacingOccurrences(of: "）", with: ")")
++            .replacingOccurrences(of: #"[（(].*?[）)]"#, with: "", options: .regularExpression)
++            .filter { !$0.isWhitespace && !$0.isPunctuation }
++    }
++
++    private func carPlayArtistTokens(_ value: String) -> [String] {
++        let separators = CharacterSet(charactersIn: "/／,，、&＆+＋|｜;；")
++        return value
++            .components(separatedBy: separators)
++            .map { carPlayNormalizedArtist($0) }
++            .filter { !$0.isEmpty }
++    }
++
++    private func carPlayArtistsMatch(expected: String, actual: String) -> Bool {
++        let expectedTokens = carPlayArtistTokens(expected)
++        let actualTokens = carPlayArtistTokens(actual)
++        guard !expectedTokens.isEmpty, !actualTokens.isEmpty else { return false }
++        return expectedTokens.contains { expectedToken in
++            actualTokens.contains { actualToken in
++                if expectedToken == actualToken { return true }
++                guard min(expectedToken.count, actualToken.count) >= 3 else { return false }
++                return expectedToken.hasPrefix(actualToken) || actualToken.hasPrefix(expectedToken)
++            }
++        }
++    }
++
++    private func carPlayAlbumNamesMatch(_ lhs: String, _ rhs: String) -> Bool {
++        func normalized(_ value: String) -> String {
++            value
++                .lowercased()
++                .replacingOccurrences(of: "（", with: "(")
++                .replacingOccurrences(of: "）", with: ")")
++                .replacingOccurrences(of: "[（(].*?[）)]", with: "", options: .regularExpression)
++                .filter { !$0.isWhitespace && $0 != "-" && $0 != "·" }
++        }
++        let a = normalized(lhs)
++        let b = normalized(rhs)
++        guard !a.isEmpty, !b.isEmpty else { return false }
++        return a == b || a.contains(b) || b.contains(a)
++    }
++
++    /// 歌手 → 热门歌曲 + 专辑（与 app 歌手页同一套数据来源）。
++    private func pushArtistDetail(_ artist: Artist) {
++        guard let interfaceController else { return }
++        let template = CPListTemplate(title: artist.name, sections: [])
++        template.emptyViewTitleVariants = ["正在加载歌手"]
++        interfaceController.pushTemplate(template, animated: true, completion: nil)
++        Task { [weak self, weak template] in
++            guard let self else { return }
++            async let songsTask = self.carPlayArtistSongs(artist)
++            async let albumsTask = self.carPlayArtistAlbums(artist)
++            let rawSongs = await songsTask
++            let songs = self.carPlaySongsCredited(to: artist, in: rawSongs)
++            let albums = await albumsTask
++            guard !Task.isCancelled else { return }
++            var sections: [CPListSection] = []
++            if !songs.isEmpty {
++                let items = songs.enumerated().map { index, song in
++                    self.makeTrackItem(song, tracks: songs, startIndex: index)
++                }
++                sections.append(CPListSection(items: items, header: "热门歌曲 · \(songs.count) 首", sectionIndexTitle: nil))
++            }
++            if !albums.isEmpty {
++                let items = albums.map { self.makeAlbumItem($0) }
++                sections.append(CPListSection(items: items, header: "专辑 · \(albums.count)", sectionIndexTitle: nil))
++            }
++            if sections.isEmpty {
++                sections = [CPListSection(items: [
++                    CPListItem(text: "未找到歌手歌曲", detailText: artist.name)
++                ])]
++            }
++            template?.updateSections(sections)
++            sonicoveCarPlayLog("search artist: '\(artist.name)' platform=\(artist.source.rawValue) songs=\(songs.count) albums=\(albums.count)")
++        }
++    }
++
++    private func carPlayArtistSongs(_ artist: Artist) async -> [Song] {
++        switch artist.source {
++        case .netease:
++            let numericID = Int(artist.id.replacingOccurrences(of: "netease-", with: "")) ?? 0
++            if numericID > 0 {
++                let direct = (try? await NetEaseAPI.shared.artistHotSongs(artistID: numericID, limit: 300)) ?? []
++                if !direct.isEmpty { return direct }
++            }
++            return (try? await NetEaseAPI.shared.search(keyword: artist.name, limit: 100)) ?? []
++        case .qq:
++            let mid: String? = artist.id.hasPrefix("qq-") ? nil : artist.id
++            let direct = (try? await QQMusicAPI.shared.artistHotSongs(mid: mid, name: artist.name, limit: 300)) ?? []
++            if !direct.isEmpty { return direct }
++            return (try? await QQMusicAPI.shared.searchSongs(keyword: artist.name, limit: 100)) ?? []
++        case .kugou:
++            let direct = (try? await KugouMusicAPI.shared.artistSongs(authorID: artist.id, page: 1, limit: 100)) ?? []
++            if !direct.isEmpty { return direct }
++            return (try? await KugouMusicAPI.shared.searchSongs(keyword: artist.name, limit: 100)) ?? []
++        case .kuwo:
++            return (try? await AdditionalCatalogSearchAPI.searchKuwo(keyword: artist.name, limit: 100)) ?? []
++        case .migu:
++            return (try? await AdditionalCatalogSearchAPI.searchMigu(keyword: artist.name, limit: 100)) ?? []
++        case .qishui:
++            return (try? await QishuiService.searchSongs(keyword: artist.name, limit: 100)) ?? []
++        }
++    }
++
++    private func carPlayArtistAlbums(_ artist: Artist) async -> [Album] {
++        let key = ArtistAlbumCache.ArtistKey(name: artist.name, id: artist.id)
++        return (try? await ArtistAlbumCache.shared.albums(for: key, platform: artist.source)) ?? []
++    }
++
++    /// 搜索式歌手页（酷我/咪咕/汽水）只保留归属于该歌手的歌；一条都筛不出来时原样返回。
++    private func carPlaySongsCredited(to artist: Artist, in songs: [Song]) -> [Song] {
++        let expected = Set(carPlayArtistTokens(artist.name))
++        guard !expected.isEmpty else { return songs }
++        let matched = songs.filter { song in
++            !expected.isDisjoint(with: Set(carPlayArtistTokens(song.artists)))
++        }
++        return matched.isEmpty ? songs : matched
 +    }
 +
 +    // MARK: - 0.0.76 汽水「听歌模式」场景 → 播放
@@ -3054,7 +3457,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
      private func setArtwork(for item: CPListItem, url: URL?) {
          guard let url else { return }
-@@ -430,11 +2075,66 @@
+@@ -430,11 +2478,66 @@
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -13891,8 +14294,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.93"
-+        CURRENT_PROJECT_VERSION: "93"
++        MARKETING_VERSION: "0.0.94"
++        CURRENT_PROJECT_VERSION: "94"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
