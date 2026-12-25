@@ -64,9 +64,11 @@ jobs:
 
       - name: Upload full log
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: xcodebuild-log
+          retention-days: 1
           path: src/xcodebuild.log
 
       - name: Record errors on failure
@@ -149,9 +151,5 @@ jobs:
           git commit -m "ci: build ipa [skip ci]" || true
           git push || true
 
-      - name: Upload IPA
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Sonicove-unsigned-ipa
-          path: src/Sonicove-unsigned.ipa
+      # 不再上传 IPA artifact（GitHub 免费 artifact 存储 500MB 上限，满了会让整个 job 失败）；
+      # 产物已由「Commit IPA」提交到仓库 ci-builds/。
