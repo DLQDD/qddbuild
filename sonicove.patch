@@ -4961,16 +4961,22 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      @State private var showHomePlatformMenu = false
      /// 汽水音乐推荐板块的强制刷新令牌（它是首页的平台之一，内嵌渲染）。
      @State private var qishuiRefreshToken = 0
-@@ -98,6 +102,8 @@
+@@ -98,6 +102,14 @@
      @State private var ranksExpanded = false
      /// 歌单广场展开状态：收起显示前 6，展开显示全部
      @State private var playlistsExpanded = false
-+    /// 0.0.101：各平台推荐页顶部频道 Tab（推荐 / 歌单 / 排行 / 歌手 …）
++    /// 0.0.101：各平台推荐页顶部频道 Tab（推荐 / 歌单 / 排行 / 歌手 / 分类）
 +    @State private var homeChannel = "推荐"
++    /// 0.0.102：酷狗/QQ「分类」频道的官方歌单分类与分类歌单
++    @State private var platformCategories: [PlaylistSquareCategory] = []
++    @State private var platformCategoryID = ""
++    @State private var platformCategoryPlaylists: [Playlist] = []
++    @State private var platformCategoryLoading = false
++    @State private var platformCategoryError: String?
      /// 首页加载去重：SwiftUI 视图刷新时 .task 可能被重复触发，避免网络请求风暴。
      @State private var activeLoadKey: String?
      /// 当前请求令牌：登录切换触发强制刷新时，旧请求即使晚返回也不能覆盖新账号结果。
-@@ -181,30 +187,8 @@
+@@ -181,30 +193,8 @@
                          } else if loading {
                              discoverLoadingState
                          } else {
@@ -5003,7 +5009,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                          }
                      }
                      .padding(.horizontal, isNativeClean ? 24 : 16)
-@@ -220,14 +204,14 @@
+@@ -220,14 +210,14 @@
                  // 推荐页下拉刷新：重新拉取当前平台主页内容
                  await load(force: true)
              }
@@ -5021,7 +5027,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                              SonicovePlatformMenu(
                                  providers: homeProviders,
                                  current: source,
-@@ -238,13 +222,16 @@
+@@ -238,13 +228,16 @@
                                  onDismiss: { closeHomePlatformMenu() }
                              )
                          }
@@ -5039,15 +5045,20 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              }
              .task(id: "\(source.rawValue)-\(homeRenderingPaused)-\(homeReloadToken)") {
                  guard !homeRenderingPaused else { return }
-@@ -272,6 +259,7 @@
+@@ -272,6 +265,12 @@
              .onChange(of: source) { _ in
                  guard !homeRenderingPaused else { return }
                  clearPlaylistSearch()
 +                homeChannel = "推荐"
++                platformCategories = []
++                platformCategoryID = ""
++                platformCategoryPlaylists = []
++                platformCategoryError = nil
++                platformCategoryLoading = false
                  homeOrder = SectionOrderStore.load(SectionOrderStore.homeKey, defaults: availableSections)
              }
              .onChange(of: disclaimerAccepted) { accepted in
-@@ -371,28 +359,24 @@
+@@ -371,28 +370,24 @@
      /// 顶部问候区：大标题 + 刷新按钮
      private var header: some View {
          VStack(alignment: .leading, spacing: 14) {
@@ -5085,7 +5096,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              HStack(alignment: .center) {
                  VStack(alignment: .leading, spacing: 6) {
                      VStack(alignment: .leading, spacing: 2) {
-@@ -465,13 +449,13 @@
+@@ -465,13 +460,13 @@
                  }
                  Spacer(minLength: 0)
              }
@@ -5101,7 +5112,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      private var homePlatformChip: some View {
          Button {
              SonicoveHaptics.tap()
-@@ -490,35 +474,6 @@
+@@ -490,35 +485,6 @@
          withAnimation(.easeOut(duration: 0.16)) {
              showHomePlatformMenu = false
          }
@@ -5137,7 +5148,16 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      /// 平台选择（网易云 / QQ音乐 / 酷狗音乐，样式与搜索页一致）
-@@ -929,22 +884,9 @@
+@@ -903,7 +869,7 @@
+     private var recommendSongsSection: some View {
+         VStack(alignment: .leading, spacing: 14) {
+             HStack(alignment: .center, spacing: 8) {
+-                Text("推荐歌曲")
++                Text(recommendSectionTitle)
+                     .font(SonicoveFont.appFont(isNativeClean ? 26 : 21, .bold))
+                     .foregroundStyle(Color.sonicoveLabel)
+                 Spacer(minLength: 8)
+@@ -929,22 +895,9 @@
                      .font(SonicoveFont.appFont(13, .medium))
                      .foregroundStyle(Color.sonicoveComment)
                  Spacer(minLength: 8)
@@ -5162,7 +5182,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              }
              VStack(spacing: 0) {
                  ForEach(Array(dailySongs.enumerated()), id: \.element.identityKey) { index, song in
-@@ -967,51 +909,11 @@
+@@ -967,51 +920,11 @@
      }
  
      private func recommendSongRow(index: Int, song: Song) -> some View {
@@ -5217,7 +5237,16 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      // MARK: - 排行榜（竖排行列表）
-@@ -1995,10 +1897,119 @@
+@@ -1787,7 +1700,7 @@
+ 
+     private var newAlbumsSection: some View {
+         VStack(alignment: .leading, spacing: 14) {
+-            SectionHeader(title: sonicoveLocalized("新碟上架", "New Releases"))
++            SectionHeader(title: newAlbumsSectionTitle)
+             ScrollView(.horizontal, showsIndicators: false) {
+                 LazyHStack(spacing: 14) {
+                     ForEach(newAlbums) { album in
+@@ -1995,10 +1908,119 @@
          playlistsExpanded = false
      }
  
@@ -5337,7 +5366,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
          guard !homeRenderingPaused else { return }
          // 汽水音乐由内嵌的 QishuiDiscoverView 自行加载，这里只负责传递刷新信号。
          if source == .qishui {
-@@ -2357,7 +2368,8 @@
+@@ -2357,7 +2379,8 @@
                      title: name,
                      subtitle: "QQ音乐",
                      countText: "\(tracks.count) 首",
@@ -5347,7 +5376,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2377,14 +2389,14 @@
+@@ -2377,14 +2400,14 @@
      }
  
      @MainActor
@@ -5364,7 +5393,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2471,6 +2483,7 @@
+@@ -2471,6 +2494,7 @@
                      }
                      .sonicoveScrollContentBackgroundHidden()
                      .listStyle(.plain)
@@ -5372,7 +5401,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  }
              }
              }
-@@ -2704,7 +2717,8 @@
+@@ -2704,7 +2728,8 @@
                      title: sonicoveChartName(topList.name),
                      subtitle: "网易云音乐",
                      countText: "\(tracks.count) 首 · \(sonicoveChartSubtitle(topList.updateFrequency))",
@@ -5382,7 +5411,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2750,14 +2764,14 @@
+@@ -2750,14 +2775,14 @@
      }
  
      @MainActor
@@ -5399,7 +5428,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2824,7 +2838,8 @@
+@@ -2824,7 +2849,8 @@
                      title: topList.name,
                      subtitle: "酷狗音乐",
                      countText: "\(tracks.count) 首",
@@ -5409,7 +5438,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2873,14 +2888,14 @@
+@@ -2873,14 +2899,14 @@
      }
  
      @MainActor
@@ -5426,7 +5455,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2888,7 +2903,7 @@
+@@ -2888,7 +2914,7 @@
              errorMessage = nil
          }
          do {
@@ -5435,17 +5464,18 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              if !songs.isEmpty {
                  tracks = songs
                  cache.save(songs, for: cacheKey)
-@@ -3218,3 +3233,613 @@
+@@ -3218,3 +3244,757 @@
          return output
      }
  }
 +
 +
-+// MARK: - 0.0.100 推荐页重做（0.0.101 按官方 IPA 里的页面内容继续对齐）
-+// 网易云音乐「推荐页」：首页 block 顺序（金刚区 → 推荐歌单 → 新歌新碟 → …），金刚区用官方 DRAGON_BALL 标题
-+// QQ 音乐「音乐馆(乐馆)」：顶部频道 Tab（推荐/歌单/排行榜/歌手）
-+// 酷狗「乐库」：顶部频道 Tab（推荐/歌单/排行/歌手）
-+// 酷我「推荐页」/ 咪咕「乐库」：咪咕同样带频道 Tab（推荐/歌单/榜单）
++// MARK: - 0.0.100 推荐页重做（0.0.102：去掉搜索条，按官方 IPA 里的频道/模块显示且全部可用）
++// 网易云音乐「推荐页」：官方首页 block 顺序（金刚区 → 推荐歌单 → 每日推荐 → 新歌新碟 → 排行榜 → 歌手）
++// QQ 音乐「音乐馆(乐馆)」：频道 推荐 / 歌单 / 排行榜 / 歌手 / 分类
++// 酷狗「乐库」：频道 推荐 / 歌单 / 排行 / 歌手 / 分类
++// 酷我「推荐页」：每日推荐 / 排行榜 / 推荐歌单 / 听歌模式
++// 咪咕「乐库」：频道 推荐 / 歌单 / 榜单
 +// 汽水音乐继续由 QishuiDiscoverView 渲染（保持不变）
 +
 +struct SonicoveHomeQuickEntry: Identifiable {
@@ -5478,32 +5508,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +
 +    // MARK: 通用积木
 +
-+    /// 官方 App 顶部搜索条：点击跳到「搜索」Tab
-+    private func platformHomeSearchBar(_ placeholder: String) -> some View {
-+        Button {
-+            SonicoveHaptics.tap()
-+            NotificationCenter.default.post(
-+                name: .sonicoveSwitchTabRequested,
-+                object: RootTab.search.rawValue
-+            )
-+        } label: {
-+            HStack(spacing: 8) {
-+                Image(systemName: "magnifyingglass")
-+                    .font(.system(size: 14, weight: .semibold))
-+                Text(placeholder)
-+                    .font(SonicoveFont.appFont(14))
-+                Spacer(minLength: 0)
-+            }
-+            .foregroundStyle(Color.sonicoveComment)
-+            .padding(.horizontal, 14)
-+            .frame(height: 40)
-+            .frame(maxWidth: .infinity)
-+            .background { SonicoveGlass(shape: Capsule()) }
-+        }
-+        .buttonStyle(GlassPressButtonStyle(scale: 0.98))
-+    }
-+
-+    /// 官方 App 顶部频道 Tab（推荐 / 歌单 / 排行 / 歌手 …）
++    /// 官方 App 顶部频道 Tab（推荐 / 歌单 / 排行 / 歌手 / 分类）
 +    private func platformChannelTabs(_ titles: [String]) -> some View {
 +        ScrollView(.horizontal, showsIndicators: false) {
 +            HStack(spacing: 22) {
@@ -5560,6 +5565,15 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +        }
 +    }
 +
++    /// 空态提示（频道里没数据时也不留白）
++    private func platformEmptyHint(_ text: String) -> some View {
++        Text(text)
++            .font(SonicoveFont.appFont(13))
++            .foregroundStyle(Color.sonicoveComment)
++            .frame(maxWidth: .infinity, alignment: .center)
++            .padding(.vertical, 36)
++    }
++
 +    /// 榜单横滑（平台自定标题）
 +    private func platformRankRail(_ title: String) -> some View {
 +        VStack(alignment: .leading, spacing: 14) {
@@ -5613,43 +5627,47 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +    private func platformPlaylistGrid3(_ items: [Playlist], title: String) -> some View {
 +        VStack(alignment: .leading, spacing: 14) {
 +            SectionHeader(title: title)
-+            LazyVGrid(
-+                columns: [
-+                    GridItem(.flexible(), spacing: 10),
-+                    GridItem(.flexible(), spacing: 10),
-+                    GridItem(.flexible(), spacing: 10)
-+                ],
-+                spacing: 16
-+            ) {
-+                ForEach(Array(items.prefix(9))) { playlist in
-+                    Button {
-+                        SonicoveHaptics.tap()
-+                        openRoute(DiscoverRoute.playlist(playlist))
-+                    } label: {
-+                        VStack(alignment: .leading, spacing: 6) {
-+                            CoverImage(url: playlist.coverURL, size: 104, cornerRadius: 10)
-+                                .overlay(alignment: .topTrailing) {
-+                                    if playlist.trackCount > 0 {
-+                                        Text(sonicoveSongCountText(playlist.trackCount))
-+                                            .font(SonicoveFont.appFont(10, .medium))
-+                                            .foregroundStyle(Color.white)
-+                                            .padding(.horizontal, 5)
-+                                            .padding(.vertical, 2)
-+                                            .background(Color.black.opacity(0.38), in: Capsule())
-+                                            .padding(5)
-+                                    }
++            platformPlaylistGrid3Body(items)
++        }
++    }
++
++    private func platformPlaylistGrid3Body(_ items: [Playlist]) -> some View {
++        LazyVGrid(
++            columns: [
++                GridItem(.flexible(), spacing: 10),
++                GridItem(.flexible(), spacing: 10),
++                GridItem(.flexible(), spacing: 10)
++            ],
++            spacing: 16
++        ) {
++            ForEach(Array(items.prefix(9))) { playlist in
++                Button {
++                    SonicoveHaptics.tap()
++                    openRoute(DiscoverRoute.playlist(playlist))
++                } label: {
++                    VStack(alignment: .leading, spacing: 6) {
++                        CoverImage(url: playlist.coverURL, size: 104, cornerRadius: 10)
++                            .overlay(alignment: .topTrailing) {
++                                if playlist.trackCount > 0 {
++                                    Text(sonicoveSongCountText(playlist.trackCount))
++                                        .font(SonicoveFont.appFont(10, .medium))
++                                        .foregroundStyle(Color.white)
++                                        .padding(.horizontal, 5)
++                                        .padding(.vertical, 2)
++                                        .background(Color.black.opacity(0.38), in: Capsule())
++                                        .padding(5)
 +                                }
-+                                .frame(maxWidth: .infinity)
-+                            Text(playlist.name)
-+                                .font(SonicoveFont.appFont(12))
-+                                .foregroundStyle(Color.sonicoveLabel)
-+                                .lineLimit(2)
-+                                .multilineTextAlignment(.leading)
-+                                .frame(maxWidth: .infinity, alignment: .leading)
-+                        }
++                            }
++                            .frame(maxWidth: .infinity)
++                        Text(playlist.name)
++                            .font(SonicoveFont.appFont(12))
++                            .foregroundStyle(Color.sonicoveLabel)
++                            .lineLimit(2)
++                            .multilineTextAlignment(.leading)
++                            .frame(maxWidth: .infinity, alignment: .leading)
 +                    }
-+                    .buttonStyle(GlassPressButtonStyle(scale: 0.96))
 +                }
++                .buttonStyle(GlassPressButtonStyle(scale: 0.96))
 +            }
 +        }
 +    }
@@ -5658,34 +5676,38 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +    private func platformPlaylistGrid2(_ items: [Playlist], title: String) -> some View {
 +        VStack(alignment: .leading, spacing: 14) {
 +            SectionHeader(title: title)
-+            LazyVGrid(
-+                columns: [
-+                    GridItem(.flexible(), spacing: 12),
-+                    GridItem(.flexible(), spacing: 12)
-+                ],
-+                spacing: 12
-+            ) {
-+                ForEach(Array(items.prefix(12))) { playlist in
-+                    Button {
-+                        SonicoveHaptics.tap()
-+                        openRoute(DiscoverRoute.playlist(playlist))
-+                    } label: {
-+                        VStack(alignment: .leading, spacing: 6) {
-+                            CoverImage(url: playlist.coverURL, size: 144, cornerRadius: 10)
-+                                .frame(maxWidth: .infinity)
-+                            Text(playlist.name)
-+                                .font(SonicoveFont.appFont(12, .medium))
-+                                .foregroundStyle(Color.sonicoveLabel)
-+                                .lineLimit(2)
-+                                .multilineTextAlignment(.leading)
-+                                .frame(maxWidth: .infinity, alignment: .leading)
-+                        }
-+                        .padding(8)
-+                        .frame(maxWidth: .infinity, alignment: .leading)
-+                        .background { SonicoveGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)) }
++            platformPlaylistGrid2Body(items)
++        }
++    }
++
++    private func platformPlaylistGrid2Body(_ items: [Playlist]) -> some View {
++        LazyVGrid(
++            columns: [
++                GridItem(.flexible(), spacing: 12),
++                GridItem(.flexible(), spacing: 12)
++            ],
++            spacing: 12
++        ) {
++            ForEach(Array(items.prefix(12))) { playlist in
++                Button {
++                    SonicoveHaptics.tap()
++                    openRoute(DiscoverRoute.playlist(playlist))
++                } label: {
++                    VStack(alignment: .leading, spacing: 6) {
++                        CoverImage(url: playlist.coverURL, size: 144, cornerRadius: 10)
++                            .frame(maxWidth: .infinity)
++                        Text(playlist.name)
++                            .font(SonicoveFont.appFont(12, .medium))
++                            .foregroundStyle(Color.sonicoveLabel)
++                            .lineLimit(2)
++                            .multilineTextAlignment(.leading)
++                            .frame(maxWidth: .infinity, alignment: .leading)
 +                    }
-+                    .buttonStyle(GlassPressButtonStyle(scale: 0.97))
++                    .padding(8)
++                    .frame(maxWidth: .infinity, alignment: .leading)
++                    .background { SonicoveGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)) }
 +                }
++                .buttonStyle(GlassPressButtonStyle(scale: 0.97))
 +            }
 +        }
 +    }
@@ -5705,8 +5727,144 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +        NotificationCenter.default.post(name: .sonicoveSwitchTabRequested, object: tab.rawValue)
 +    }
 +
++    /// 推荐歌曲区标题：按各官方 App 的叫法
++    private var recommendSectionTitle: String {
++        switch source {
++        case .netease, .kugou, .kuwo: return "每日推荐"
++        case .qq: return "热门音乐"
++        case .migu: return "今曲推荐"
++        case .qishui: return "推荐歌曲"
++        }
++    }
++
++    /// 新碟区标题：网易云官方叫「新歌新碟」
++    private var newAlbumsSectionTitle: String {
++        source == .netease ? "新歌新碟" : "新碟上架"
++    }
++
++    // MARK: 酷狗 / QQ「分类」频道
++
++    private var platformCategoryChannel: some View {
++        VStack(alignment: .leading, spacing: 16) {
++            if platformCategories.isEmpty {
++                if platformCategoryLoading {
++                    ProgressView()
++                        .frame(maxWidth: .infinity)
++                        .tint(Color.sonicoveAmber)
++                        .padding(.vertical, 30)
++                } else if let error = platformCategoryError {
++                    platformEmptyHint(error)
++                } else {
++                    platformEmptyHint("分类暂时没有内容")
++                }
++            } else {
++                ScrollView(.horizontal, showsIndicators: false) {
++                    HStack(spacing: 8) {
++                        ForEach(platformCategories) { category in
++                            Button {
++                                SonicoveHaptics.select()
++                                Task { await loadPlatformCategoryPlaylists(category) }
++                            } label: {
++                                Text(category.name)
++                                    .font(SonicoveFont.appFont(13, platformCategoryID == category.id ? .semibold : .regular))
++                                    .foregroundStyle(platformCategoryID == category.id ? Color.white : Color.sonicoveLabel)
++                                    .padding(.horizontal, 12)
++                                    .frame(height: 30)
++                                    .background {
++                                        if platformCategoryID == category.id {
++                                            Capsule().fill(Color.sonicoveAmber)
++                                        } else {
++                                            Capsule().fill(Color.sonicoveLabel.opacity(0.08))
++                                        }
++                                    }
++                            }
++                            .buttonStyle(.plain)
++                        }
++                    }
++                    .padding(.vertical, 2)
++                }
++                .sonicoveCompatScrollClipDisabled()
++                if platformCategoryLoading {
++                    ProgressView()
++                        .frame(maxWidth: .infinity)
++                        .tint(Color.sonicoveAmber)
++                        .padding(.vertical, 24)
++                } else if let error = platformCategoryError {
++                    platformEmptyHint(error)
++                } else if platformCategoryPlaylists.isEmpty {
++                    platformEmptyHint("该分类暂时没有歌单")
++                } else {
++                    platformPlaylistGrid2Body(platformCategoryPlaylists)
++                }
++            }
++        }
++        .task(id: "\(source.rawValue)-category-channel") {
++            await loadPlatformCategoriesIfNeeded()
++        }
++    }
++
++    @MainActor
++    private func loadPlatformCategoriesIfNeeded() async {
++        guard source == .qq || source == .kugou else { return }
++        guard platformCategories.isEmpty else { return }
++        let src = source
++        platformCategoryLoading = true
++        platformCategoryError = nil
++        defer { if source == src { platformCategoryLoading = false } }
++        do {
++            let list: [PlaylistSquareCategory]
++            if src == .qq {
++                list = try await QQMusicAPI.shared.playlistCategories()
++            } else {
++                list = try await KugouMusicAPI.shared.playlistCategories()
++            }
++            guard source == src else { return }
++            if list.isEmpty {
++                platformCategoryError = "分类暂时没有内容"
++                return
++            }
++            platformCategories = list
++            if let first = list.first {
++                await loadPlatformCategoryPlaylists(first)
++            }
++        } catch {
++            guard source == src else { return }
++            platformCategoryError = "分类加载失败，请稍后重试"
++        }
++    }
++
++    @MainActor
++    private func loadPlatformCategoryPlaylists(_ category: PlaylistSquareCategory) async {
++        let src = source
++        guard src == .qq || src == .kugou else { return }
++        platformCategoryID = category.id
++        platformCategoryLoading = true
++        platformCategoryError = nil
++        defer { if source == src { platformCategoryLoading = false } }
++        do {
++            let lists: [Playlist]
++            if category.id == PlaylistSquareCategory.all.id {
++                if src == .qq {
++                    lists = try await QQMusicAPI.shared.hotPlaylists(limit: 18)
++                } else {
++                    lists = try await KugouMusicAPI.shared.recommendPlaylists(limit: 12)
++                }
++            } else if src == .qq {
++                lists = try await QQMusicAPI.shared.playlists(categoryID: category.remoteID ?? 10000000, limit: 30)
++            } else {
++                lists = try await KugouMusicAPI.shared.playlists(categoryID: category.remoteID ?? 0, limit: 30)
++            }
++            guard source == src, platformCategoryID == category.id else { return }
++            platformCategoryPlaylists = lists
++        } catch {
++            guard source == src, platformCategoryID == category.id else { return }
++            platformCategoryPlaylists = []
++            platformCategoryError = "该分类歌单加载失败"
++        }
++    }
++
 +    // MARK: 网易云音乐 · 推荐页
-+    // 官方首页 block 顺序：金刚区(每日推荐/私人FM/歌单/排行榜…) → 推荐歌单 → 新歌新碟 → …
++    // 官方首页 block 顺序：金刚区(每日推荐/私人FM/歌单/排行榜) → 推荐歌单 → 每日推荐 → 新歌新碟 → 排行榜 → 歌手
 +
 +    private var neteaseQuickEntries: [SonicoveHomeQuickEntry] {
 +        [
@@ -5753,7 +5911,6 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +
 +    private var neteaseRecommendHomePage: some View {
 +        VStack(alignment: .leading, spacing: 26) {
-+            platformHomeSearchBar("搜索歌曲、歌手、歌单")
 +            platformQuickEntries(neteaseQuickEntries)
 +            if !personalized.isEmpty {
 +                platformPlaylistGrid3(personalized, title: "推荐歌单")
@@ -5774,7 +5931,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +        }
 +    }
 +
-+    // MARK: QQ 音乐 · 音乐馆（乐馆）页：顶部频道 Tab（推荐 / 歌单 / 排行榜 / 歌手）
++    // MARK: QQ 音乐 · 音乐馆（乐馆）页：频道 推荐 / 歌单 / 排行榜 / 歌手 / 分类
 +
 +    private var qqQuickEntries: [SonicoveHomeQuickEntry] {
 +        [
@@ -5822,20 +5979,27 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +
 +    private var qqMusicHallHomePage: some View {
 +        VStack(alignment: .leading, spacing: 26) {
-+            platformHomeSearchBar("搜索歌曲、歌手、歌单")
-+            platformChannelTabs(["推荐", "歌单", "排行榜", "歌手"])
++            platformChannelTabs(["推荐", "歌单", "排行榜", "歌手", "分类"])
 +            if homeChannel == "歌单" {
-+                if !personalized.isEmpty {
++                if personalized.isEmpty {
++                    platformEmptyHint("热门歌单暂时没有内容")
++                } else {
 +                    platformPlaylistGrid2(personalized, title: "热门歌单")
 +                }
 +            } else if homeChannel == "排行榜" {
-+                if !qqTopLists.isEmpty {
++                if qqTopLists.isEmpty {
++                    platformEmptyHint("排行榜暂时没有内容")
++                } else {
 +                    platformRankRail("巅峰榜")
 +                }
 +            } else if homeChannel == "歌手" {
-+                if !topArtists.isEmpty {
++                if topArtists.isEmpty {
++                    platformEmptyHint("歌手暂时没有内容")
++                } else {
 +                    artistsSection
 +                }
++            } else if homeChannel == "分类" {
++                platformCategoryChannel
 +            } else {
 +                qqMusicHallRecommendChannel
 +            }
@@ -5861,7 +6025,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +        }
 +    }
 +
-+    // MARK: 酷狗音乐 · 乐库页：顶部频道 Tab（推荐 / 歌单 / 排行 / 歌手）
++    // MARK: 酷狗音乐 · 乐库页：频道 推荐 / 歌单 / 排行 / 歌手 / 分类
 +
 +    private var kugouQuickEntries: [SonicoveHomeQuickEntry] {
 +        [
@@ -5907,20 +6071,27 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +
 +    private var kugouLibraryHomePage: some View {
 +        VStack(alignment: .leading, spacing: 26) {
-+            platformHomeSearchBar("搜索歌曲、歌手、歌单")
-+            platformChannelTabs(["推荐", "歌单", "排行", "歌手"])
++            platformChannelTabs(["推荐", "歌单", "排行", "歌手", "分类"])
 +            if homeChannel == "歌单" {
-+                if !personalized.isEmpty {
++                if personalized.isEmpty {
++                    platformEmptyHint("歌单暂时没有内容")
++                } else {
 +                    platformPlaylistGrid2(personalized, title: "猜你喜欢歌单")
 +                }
 +            } else if homeChannel == "排行" {
-+                if !kugouTopLists.isEmpty {
++                if kugouTopLists.isEmpty {
++                    platformEmptyHint("排行榜暂时没有内容")
++                } else {
 +                    platformRankRail("酷狗排行榜")
 +                }
 +            } else if homeChannel == "歌手" {
-+                if !topArtists.isEmpty {
++                if topArtists.isEmpty {
++                    platformEmptyHint("歌手暂时没有内容")
++                } else {
 +                    artistsSection
 +                }
++            } else if homeChannel == "分类" {
++                platformCategoryChannel
 +            } else {
 +                kugouLibraryRecommendChannel
 +            }
@@ -5946,7 +6117,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +        }
 +    }
 +
-+    // MARK: 酷我音乐 · 推荐页（每日推荐 / 私人FM / 排行榜 / 推荐歌单）
++    // MARK: 酷我音乐 · 推荐页（每日推荐 / 排行榜 / 推荐歌单 / 听歌模式）
 +
 +    private var kuwoQuickEntries: [SonicoveHomeQuickEntry] {
 +        [
@@ -5974,7 +6145,6 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +
 +    private var kuwoRecommendHomePage: some View {
 +        VStack(alignment: .leading, spacing: 26) {
-+            platformHomeSearchBar("搜索歌曲、歌手、歌单")
 +            platformQuickEntries(kuwoQuickEntries)
 +            if !dailySongs.isEmpty {
 +                recommendSongsSection
@@ -5989,7 +6159,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +        }
 +    }
 +
-+    // MARK: 咪咕音乐 · 乐库页：顶部频道 Tab（推荐 / 歌单 / 榜单）
++    // MARK: 咪咕音乐 · 乐库页：频道 推荐 / 歌单 / 榜单
 +
 +    private var miguQuickEntries: [SonicoveHomeQuickEntry] {
 +        [
@@ -6017,14 +6187,17 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +
 +    private var miguLibraryHomePage: some View {
 +        VStack(alignment: .leading, spacing: 26) {
-+            platformHomeSearchBar("搜索歌曲、歌手、歌单")
 +            platformChannelTabs(["推荐", "歌单", "榜单"])
 +            if homeChannel == "歌单" {
-+                if !personalized.isEmpty {
++                if personalized.isEmpty {
++                    platformEmptyHint("推荐歌单暂时没有内容")
++                } else {
 +                    platformPlaylistGrid2(personalized, title: "推荐歌单")
 +                }
 +            } else if homeChannel == "榜单" {
-+                if !chartPlaylists.isEmpty {
++                if chartPlaylists.isEmpty {
++                    platformEmptyHint("排行榜暂时没有内容")
++                } else {
 +                    platformRankRail("咪咕排行榜")
 +                }
 +            } else {
@@ -15619,8 +15792,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.101"
-+        CURRENT_PROJECT_VERSION: "101"
++        MARKETING_VERSION: "0.0.102"
++        CURRENT_PROJECT_VERSION: "102"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
