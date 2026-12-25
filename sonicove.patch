@@ -1914,7 +1914,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              completion()
          }
  
-@@ -190,83 +1051,96 @@
+@@ -190,83 +1051,106 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -1937,12 +1937,22 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        if platform == .qishui {
 +            let scene = currentQishuiScene()
 +            let item = CPListItem(text: scene.title, detailText: nil)
-+            item.setImage(UIImage(systemName: "waveform"))
++            setRemoteIcon(for: item, url: scene.iconURL ?? QishuiGlyphs.icon(scene.title), fallbackSystemName: "waveform")
 +            item.handler = { [weak self] _, completion in
 +                self?.pushQishuiSceneList()
 +                completion()
 +            }
 +            sections.append(CPListSection(items: [item], header: "听歌模式", sectionIndexTitle: nil))
++        } else {
++            // 0.0.95：其它平台也提供听歌模式（场景歌单），入口图标用官方字形图。
++            let sceneCount = PlatformListeningModes.scenes.count
++            let modeItem = CPListItem(text: "听歌模式", detailText: "\(sceneCount) 个场景")
++            setRemoteIcon(for: modeItem, url: QishuiGlyphs.icon("专注模式"), fallbackSystemName: "waveform")
++            modeItem.handler = { [weak self] _, completion in
++                self?.pushPlatformSceneList(platform)
++                completion()
++            }
++            sections.append(CPListSection(items: [modeItem], header: nil, sectionIndexTitle: nil))
 +        }
 +
 +        if !charts.isEmpty {
@@ -2073,7 +2083,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -279,40 +1153,140 @@
+@@ -279,40 +1163,140 @@
          }
          roamingTemplate.updateSections([
              CPListSection(items: [start], header: "漫游播放", sectionIndexTitle: nil),
@@ -2239,7 +2249,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -324,8 +1298,14 @@
+@@ -324,8 +1308,14 @@
          return item
      }
  
@@ -2256,7 +2266,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          item.accessoryType = .none
          setArtwork(for: item, url: CustomSongCoverStore.shared.url(for: song) ?? song.coverURL)
          item.handler = { [weak self] _, completion in
-@@ -348,6 +1328,56 @@
+@@ -348,6 +1338,56 @@
          interfaceController.pushTemplate(template, animated: true, completion: nil)
      }
  
@@ -2313,7 +2323,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func pushPlaylistDetail(_ playlist: Playlist) {
          guard let interfaceController else { return }
          let template = CPListTemplate(title: playlist.name, sections: [])
-@@ -356,73 +1386,1091 @@
+@@ -356,85 +1396,1218 @@
  
          Task { [weak self, weak template] in
              do {
@@ -2558,7 +2568,6 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        ])
 +        template.emptyViewTitleVariants = ["正在搜索"]
          interfaceController.pushTemplate(template, animated: true, completion: nil)
--    }
 +        searchGeneration += 1
 +        let generation = searchGeneration
 +        sonicoveCarPlayLog("search: q='\(trimmed)' platform=\(platform.rawValue)")
@@ -3045,7 +3054,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        let current = currentQishuiScene()
 +        let items: [CPListItem] = scenes.map { scene in
 +            let item = CPListItem(text: scene.title, detailText: scene.mode == current.mode ? "当前" : nil)
-+            item.setImage(UIImage(systemName: "waveform"))
++            setRemoteIcon(for: item, url: scene.iconURL ?? QishuiGlyphs.icon(scene.title), fallbackSystemName: "waveform")
 +            item.handler = { [weak self] _, completion in
 +                self?.selectQishuiScene(scene)
 +                completion()
@@ -3067,7 +3076,51 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        playQishuiScene(scene)
 +    }
 +
++    // MARK: - 0.0.95 其它平台听歌模式（场景歌单）
++
++    private func pushPlatformSceneList(_ platform: SearchProvider) {
++        guard let interfaceController else { return }
++        let items: [CPListItem] = PlatformListeningModes.scenes.map { scene in
++            let item = CPListItem(text: scene.title, detailText: nil)
++            setRemoteIcon(for: item, url: QishuiGlyphs.icon(scene.title), fallbackSystemName: "waveform")
++            item.handler = { [weak self] _, completion in
++                self?.playPlatformScene(platform: platform, keyword: scene.keyword, title: scene.title)
++                completion()
++            }
++            return item
++        }
++        let template = CPListTemplate(
++            title: "听歌模式 · \(platform.rawValue)",
++            sections: [CPListSection(items: items, header: nil, sectionIndexTitle: nil)]
++        )
++        interfaceController.pushTemplate(template, animated: true, completion: nil)
++        sonicoveCarPlayLog("platform scene list: platform=\(platform.rawValue) items=\(items.count)")
++    }
++
++    private func playPlatformScene(platform: SearchProvider, keyword: String, title: String) {
++        Task { @MainActor [weak self] in
++            let playlists = await PlatformSceneSearch.playlists(source: platform, keyword: keyword, limit: 10)
++            guard let playlist = playlists.first(where: { $0.trackCount > 0 }) ?? playlists.first else {
++                sonicoveCarPlayLog("platform scene empty: platform=\(platform.rawValue) title='\(title)' keyword=\(keyword)")
++                return
++            }
++            do {
++                let songs = try await PlatformSceneSearch.songs(for: playlist)
++                guard !songs.isEmpty else {
++                    sonicoveCarPlayLog("platform scene no songs: platform=\(platform.rawValue) title='\(title)' playlist='\(playlist.name)'")
++                    return
++                }
++                self?.player?.play(songs: songs, startAt: 0)
++                self?.showNowPlaying()
++                sonicoveCarPlayLog("platform scene playing: platform=\(platform.rawValue) title='\(title)' playlist='\(playlist.name)' songs=\(songs.count)")
++            } catch {
++                sonicoveCarPlayLog("platform scene failed: platform=\(platform.rawValue) title='\(title)' err=\(error.localizedDescription)")
++            }
++        }
++    }
++
 +    // MARK: - 0.0.76 语音搜索（CarPlay 音频类没有键盘/搜索模板，只能用语音识别当输入）
++
 +
 +    private func cancelVoiceSession() {
 +        speechWatchdog?.cancel()
@@ -3454,10 +3507,26 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        sonicoveCarPlayLog("discover categories: items=\(items.count) current=\(current)")
 +    }
 +
++
++    /// 0.0.95：官方图标（汽水听歌模式字形 / 网易云首页入口图）：命中缓存立即设图，否则先放占位符号再异步加载。
++    private func setRemoteIcon(for item: CPListItem, url: URL?, fallbackSystemName: String) {
++        if let cached = RemoteIconStore.shared.cachedImage(for: url) {
++            item.setImage(cached)
++            return
++        }
++        item.setImage(UIImage(systemName: fallbackSystemName))
++        guard let url else { return }
++        Task { @MainActor in
++            if let image = await RemoteIconStore.shared.image(for: url) {
++                item.setImage(image)
++            }
++        }
+     }
  
      private func setArtwork(for item: CPListItem, url: URL?) {
++
          guard let url else { return }
-@@ -430,11 +2478,66 @@
+         if url.isFileURL {
              item.setImage(CustomCoverMedia.previewImage(at: url))
              return
          }
@@ -4881,7 +4950,29 @@ diff --git a/Sonicove/Components.swift b/Sonicove/Components.swift
 diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 --- a/Sonicove/DiscoverView.swift
 +++ b/Sonicove/DiscoverView.swift
-@@ -220,14 +220,14 @@
+@@ -29,6 +29,10 @@
+     @State private var navigationPath: [DiscoverRoute] = []
+     @State private var legacyRoute: DiscoverRoute?
+     @State private var recommendationActionLoading: String?
++    /// 0.0.95：听歌模式（其它平台）正在加载的入口
++    @State private var listeningModeLoading: String?
++    /// 0.0.95：网易云首页官方入口图标
++    @ObservedObject private var officialIcons = OfficialHomeIcons.shared
+     @State private var showHomePlatformMenu = false
+     /// 汽水音乐推荐板块的强制刷新令牌（它是首页的平台之一，内嵌渲染）。
+     @State private var qishuiRefreshToken = 0
+@@ -174,6 +178,10 @@
+                     ScrollViewReader { proxy in
+                     VStack(alignment: .leading, spacing: isNativeClean ? 34 : 26) {
+                         header
++                        if !loading, errorMessage == nil {
++                            listeningModesSection
++                                .sectionEntrance(delay: 0)
++                        }
+                         if let errorMessage {
+                             ErrorStateView(message: errorMessage) {
+                                 Task { await load(force: true) }
+@@ -220,14 +228,14 @@
                  // 推荐页下拉刷新：重新拉取当前平台主页内容
                  await load(force: true)
              }
@@ -4899,7 +4990,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                              SonicovePlatformMenu(
                                  providers: homeProviders,
                                  current: source,
-@@ -238,7 +238,7 @@
+@@ -238,13 +246,16 @@
                                  onDismiss: { closeHomePlatformMenu() }
                              )
                          }
@@ -4908,7 +4999,16 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                          .padding(.top, 54)
                      }
                  }
-@@ -371,28 +371,24 @@
+             }
+             .task(id: "charts-\(source.rawValue)") {
+                 await loadChartPlaylistsIfNeeded()
++            }
++            .task(id: "official-home-icons") {
++                await officialIcons.loadNeteaseIfNeeded()
+             }
+             .task(id: "\(source.rawValue)-\(homeRenderingPaused)-\(homeReloadToken)") {
+                 guard !homeRenderingPaused else { return }
+@@ -371,28 +382,24 @@
      /// 顶部问候区：大标题 + 刷新按钮
      private var header: some View {
          VStack(alignment: .leading, spacing: 14) {
@@ -4946,7 +5046,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              HStack(alignment: .center) {
                  VStack(alignment: .leading, spacing: 6) {
                      VStack(alignment: .leading, spacing: 2) {
-@@ -465,13 +461,13 @@
+@@ -465,13 +472,13 @@
                  }
                  Spacer(minLength: 0)
              }
@@ -4962,7 +5062,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      private var homePlatformChip: some View {
          Button {
              SonicoveHaptics.tap()
-@@ -490,35 +486,6 @@
+@@ -490,35 +497,6 @@
          withAnimation(.easeOut(duration: 0.16)) {
              showHomePlatformMenu = false
          }
@@ -4998,7 +5098,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      /// 平台选择（网易云 / QQ音乐 / 酷狗音乐，样式与搜索页一致）
-@@ -929,22 +896,9 @@
+@@ -929,22 +907,9 @@
                      .font(SonicoveFont.appFont(13, .medium))
                      .foregroundStyle(Color.sonicoveComment)
                  Spacer(minLength: 8)
@@ -5023,7 +5123,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              }
              VStack(spacing: 0) {
                  ForEach(Array(dailySongs.enumerated()), id: \.element.identityKey) { index, song in
-@@ -967,51 +921,11 @@
+@@ -967,51 +932,11 @@
      }
  
      private func recommendSongRow(index: Int, song: Song) -> some View {
@@ -5078,7 +5178,126 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      // MARK: - 排行榜（竖排行列表）
-@@ -2357,7 +2271,8 @@
+@@ -1995,10 +1920,118 @@
+         playlistsExpanded = false
+     }
+ 
++
++    // MARK: - 0.0.95 听歌模式（其它平台：官方入口图标 + 场景歌单）
++
++    private var currentListeningModes: [PlatformListeningMode] {
++        PlatformListeningModes.modes(for: source, neteaseIcons: officialIcons.netease)
++    }
++
++    @ViewBuilder
++    private var listeningModesSection: some View {
++        let modes = currentListeningModes
++        if !modes.isEmpty {
++            VStack(alignment: .leading, spacing: 10) {
++                SectionHeader(title: "听歌模式")
++                LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 10)], spacing: 10) {
++                    ForEach(modes) { mode in
++                        Button {
++                            Task { await performListeningMode(mode) }
++                        } label: {
++                            VStack(alignment: .leading, spacing: 8) {
++                                HStack(spacing: 6) {
++                                    RemoteIconView(
++                                        url: mode.iconURL,
++                                        systemName: mode.systemIcon,
++                                        size: 24,
++                                        template: mode.iconTemplate
++                                    )
++                                    .foregroundStyle(Color.sonicoveLabel.opacity(0.92))
++                                    Spacer(minLength: 0)
++                                    if listeningModeLoading == mode.id {
++                                        ProgressView()
++                                            .scaleEffect(0.62)
++                                            .tint(Color.sonicoveAmber)
++                                    }
++                                }
++                                Text(mode.title)
++                                    .font(SonicoveFont.appFont(13, .semibold))
++                                    .foregroundStyle(Color.sonicoveLabel)
++                                    .lineLimit(2)
++                                    .multilineTextAlignment(.leading)
++                            }
++                            .frame(maxWidth: .infinity, alignment: .leading)
++                            .padding(12)
++                            .background { SonicoveGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)) }
++                        }
++                        .buttonStyle(GlassPressButtonStyle(scale: 0.97))
++                    }
++                }
++            }
++        }
++    }
++
++    @MainActor
++    private func performListeningMode(_ mode: PlatformListeningMode) async {
++        SonicoveHaptics.tap()
++        switch mode.kind {
++        case .daily:
++            if dailySongs.isEmpty {
++                await load(force: true)
++            }
++            if dailySongs.isEmpty {
++                ToastCenter.shared.show("每日推荐暂时没有歌曲")
++            } else {
++                openRoute(DiscoverRoute.dailySongs(dailySongs))
++            }
++        case .personalFM:
++            switch source {
++            case .netease: startPersonalFM()
++            case .kugou: startKugouPersonalFM()
++            default: break
++            }
++        case .heartbeat:
++            startHeartbeatMode()
++        case .scene(let keyword):
++            await playPlatformScene(mode: mode, keyword: keyword)
++        }
++    }
++
++    @MainActor
++    private func playPlatformScene(mode: PlatformListeningMode, keyword: String) async {
++        guard listeningModeLoading == nil else { return }
++        listeningModeLoading = mode.id
++        defer { listeningModeLoading = nil }
++        let currentSource = source
++        let playlists = await PlatformSceneSearch.playlists(source: currentSource, keyword: keyword, limit: 10)
++        guard let playlist = playlists.first(where: { $0.trackCount > 0 }) ?? playlists.first else {
++            ToastCenter.shared.show("「\(mode.title)」暂时找不到歌单")
++            SonicoveLogger.shared.log("听歌模式：平台=\(currentSource.rawValue) 模式=\(mode.title) 无歌单", level: .warn)
++            return
++        }
++        do {
++            let songs = try await PlatformSceneSearch.songs(for: playlist)
++            guard !songs.isEmpty else {
++                ToastCenter.shared.show("「\(mode.title)」歌单没有歌曲")
++                return
++            }
++            player.play(songs: songs, startAt: 0)
++            ToastCenter.shared.show("已开启「\(mode.title)」")
++            SonicoveLogger.shared.log(
++                "听歌模式：平台=\(currentSource.rawValue) 模式=\(mode.title) keyword=\(keyword) 歌单='\(playlist.name)' songs=\(songs.count)",
++                level: .info
++            )
++        } catch {
++            ToastCenter.shared.show("「\(mode.title)」加载失败")
++            SonicoveLogger.shared.log("听歌模式：\(mode.title) 加载失败 \(error.localizedDescription)", level: .error)
++        }
++    }
++
+     // MARK: - 动作
+ 
+     @MainActor
+     private func load(force: Bool = false) async {
++
+         guard !homeRenderingPaused else { return }
+         // 汽水音乐由内嵌的 QishuiDiscoverView 自行加载，这里只负责传递刷新信号。
+         if source == .qishui {
+@@ -2357,7 +2390,8 @@
                      title: name,
                      subtitle: "QQ音乐",
                      countText: "\(tracks.count) 首",
@@ -5088,7 +5307,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2377,14 +2292,14 @@
+@@ -2377,14 +2411,14 @@
      }
  
      @MainActor
@@ -5105,7 +5324,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2471,6 +2386,7 @@
+@@ -2471,6 +2505,7 @@
                      }
                      .sonicoveScrollContentBackgroundHidden()
                      .listStyle(.plain)
@@ -5113,7 +5332,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  }
              }
              }
-@@ -2704,7 +2620,8 @@
+@@ -2704,7 +2739,8 @@
                      title: sonicoveChartName(topList.name),
                      subtitle: "网易云音乐",
                      countText: "\(tracks.count) 首 · \(sonicoveChartSubtitle(topList.updateFrequency))",
@@ -5123,7 +5342,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2750,14 +2667,14 @@
+@@ -2750,14 +2786,14 @@
      }
  
      @MainActor
@@ -5140,7 +5359,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2824,7 +2741,8 @@
+@@ -2824,7 +2860,8 @@
                      title: topList.name,
                      subtitle: "酷狗音乐",
                      countText: "\(tracks.count) 首",
@@ -5150,7 +5369,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2873,14 +2791,14 @@
+@@ -2873,14 +2910,14 @@
      }
  
      @MainActor
@@ -5167,7 +5386,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2888,7 +2806,7 @@
+@@ -2888,7 +2925,7 @@
              errorMessage = nil
          }
          do {
@@ -6445,6 +6664,251 @@ diff --git a/Sonicove/LXScriptSourceRunner.swift b/Sonicove/LXScriptSourceRunner
          if let cached = cache[key] { return cached }
          guard let runtime = SonicoveLXScriptRuntime(source: source, script: script) else { return nil }
          cache[key] = runtime
+diff --git a/Sonicove/ListeningModes.swift b/Sonicove/ListeningModes.swift
+new file mode 100644
+--- /dev/null
++++ b/Sonicove/ListeningModes.swift
+@@ -0,0 +1,240 @@
++//
++//  ListeningModes.swift
++//  Sonicove
++//
++//  0.0.95：各平台「听歌模式」入口（官方图标 + 场景歌单）。
++//
++
++import Foundation
++import SwiftUI
++
++/// 汽水官方听歌模式字形图（白色线性图标，来自官方接口 /luna/pc/feed/mode 的 url_info）。
++enum QishuiGlyphs {
++    static let icons: [String: URL] = {
++        let raw: [String: String] = [
++            "图书馆": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/4edc54d6b3bc2f7e267c7f170a0f0f41.png~tplv-b829550vbb-image.image",
++            "专注模式": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/0bf2894e254b15a7398d410e3f4196ba.png~tplv-b829550vbb-image.image",
++            "摸鱼": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/5763eb13d180ab85ed7b8b4546c72829.png~tplv-b829550vbb-image.image",
++            "深夜 EMO": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/2756dc722481aadf5fefdb15f1813ee1.png~tplv-b829550vbb-image.image",
++            "DJ模式": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/3f973fb14bbb31190a7d5ab6b7455459.png~tplv-b829550vbb-image.image",
++            "助眠模式": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/4cae96237b572ae59a010c57d5c7e708.png~tplv-b829550vbb-image.image",
++            "动感健身": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/1fe73e616793e8bc6208677a77cd34e4.png~tplv-b829550vbb-image.image",
++            "抖音漫游": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/abd474e64a9bf10cb53142cb6b5e5226.png~tplv-b829550vbb-image.image",
++            "洗澡": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/cf5dab84a9db2ba9fd89e7b2eea25181~tplv-b829550vbb-image.image",
++            "Chill 放松": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/3a675f7b13e34f093f80321a4b828155.png~tplv-b829550vbb-image.image",
++            "快乐时光": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/4ef9254ee65047acaf036af970a5ced1.png~tplv-b829550vbb-image.image",
++            "电音": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/abde31d86d2323beb536a502a5946a9d.png~tplv-b829550vbb-image.image",
++            "好运": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/a38a36669d4832cb44d301e3a38f9e0c~tplv-b829550vbb-image.image",
++            "粤语": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/008bff5221d42c171fd09ab51e400bc6.png~tplv-b829550vbb-image.image",
++            "通勤必听": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/d334ce9b776fc9409222998ea2f9d2b2.png~tplv-b829550vbb-image.image",
++            "失恋必听": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/f2c7a01e61f5e8b570ef7fbd2760a651.png~tplv-b829550vbb-image.image",
++            "躺平": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/dee4cbffda105ac725f234df9a74fff3~tplv-b829550vbb-image.image",
++            "欧美": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/3aaee4b3751005bbd66a28a7627f2ec7.png~tplv-b829550vbb-image.image",
++            "打扫": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/0720e53e82ea4ac99d02985dff861a73.png~tplv-b829550vbb-image.image",
++            "国风": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/91d7daafd5ff4bc811eed0ab944f7f21.png~tplv-b829550vbb-image.image",
++            "打游戏": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/1c85df59db2f9862acf2573e353adb9a.png~tplv-b829550vbb-image.image",
++            "驾车": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/7e929cecff72d75477711a0f74181b03.png~tplv-b829550vbb-image.image",
++            "说唱": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/85d2cf71925e183b27c4cbd9b930aa55.png~tplv-b829550vbb-image.image",
++            "沉浸0.8x": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/a4c611f28aeee27704627029156c34ba.png~tplv-b829550vbb-image.image",
++            "夜晚": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/30c8adc9758dd7bd681d756f7cf79f5e.png~tplv-b829550vbb-image.image",
++            "治愈": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/6d816cfd0fb622dd863aaa3a174d33fc.png~tplv-b829550vbb-image.image",
++            "轻音乐": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/c001a5cbfa0bec2e6bc247e87fa4fc19.png~tplv-b829550vbb-image.image",
++            "小酒馆": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/c198f50540cb9c10f33b40d950c86141.png~tplv-b829550vbb-image.image",
++            "KTV必点": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/38642bb5bac7da64453c9454f0d3d52f.png~tplv-b829550vbb-image.image",
++            "起床": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/e065bedce766128e8bbaa583a6d34c54.png~tplv-b829550vbb-image.image",
++            "浪漫情歌": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/2f2facf9892106dbf1224807f87b7903.png~tplv-b829550vbb-image.image",
++            "摇滚": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/84f9638eb579ef4824f69bf181a8b869.png~tplv-b829550vbb-image.image",
++            "R&B": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/3c95d680ee76c5995278b1e3444719e3.png~tplv-b829550vbb-image.image",
++            "佛系时间": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/1b26008e65442fa099ff5966406679fd.png~tplv-b829550vbb-image.image",
++            "怀旧老歌": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/50bd41bdc79d3a14c93744013c536b52.png~tplv-b829550vbb-image.image",
++            "民谣": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/dbac8737fcdb77a9a4702f6b4089f629.png~tplv-b829550vbb-image.image",
++            "甜美女声": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/9e0bd8da1a735a6d7f7aaef81bca9473.png~tplv-b829550vbb-image.image",
++            "K-pop": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/85bcd205452d95f3230747021d5e8ace.png~tplv-b829550vbb-image.image",
++            "日语": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/9d9de97cc53b36e98d16f837318af21d.png~tplv-b829550vbb-image.image",
++            "旅行": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/3a3a07237c54aabd7da71713c95b5094.png~tplv-b829550vbb-image.image",
++            "儿歌": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/2945df1e5e642b9c9294b02ac636ccaa.png~tplv-b829550vbb-image.image",
++            "雨天": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/51ed4606e6886dfec8428bdad6d214bd.png~tplv-b829550vbb-image.image",
++            "海边": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/d75d213cf87830c7d1319000bde61c46.png~tplv-b829550vbb-image.image",
++            "乡村": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/bed629930e9778a7959de4096b583abc.png~tplv-b829550vbb-image.image",
++            "古典": "https://p3-luna.douyinpic.com/img/tos-cn-i-b829550vbb/7cf9a012690da7a7fe7c6016de9143f0.png~tplv-b829550vbb-image.image",
++        ]
++        return raw.compactMapValues { URL(string: $0) }
++    }()
++
++    /// 按标题取官方字形图（忽略空格差异，如「深夜 EMO」/「深夜EMO」）。
++    static func icon(_ title: String) -> URL? {
++        let key = title.trimmingCharacters(in: .whitespacesAndNewlines)
++        if let hit = icons[key] { return hit }
++        let compact = key.replacingOccurrences(of: " ", with: "")
++        return icons.first(where: { $0.key.replacingOccurrences(of: " ", with: "") == compact })?.value
++    }
++}
++
++/// 非汽水平台的听歌模式入口。
++struct PlatformListeningMode: Identifiable, Hashable {
++    enum Kind: Hashable {
++        case daily
++        case personalFM
++        case heartbeat
++        case scene(keyword: String)
++    }
++
++    let id: String
++    let title: String
++    let kind: Kind
++    let systemIcon: String
++    let iconURL: URL?
++    /// true：单色字形图（按前景色着色）；false：官方彩色图原样显示
++    let iconTemplate: Bool
++}
++
++enum PlatformListeningModes {
++    /// 场景模式：标题/图标与汽水「听歌模式」一致，点击后在当前平台搜同名场景歌单并播放。
++    static let scenes: [(title: String, keyword: String)] = [
++        ("怀旧老歌", "怀旧老歌"),
++        ("深夜 EMO", "深夜"),
++        ("专注模式", "专注"),
++        ("助眠模式", "助眠"),
++        ("动感健身", "运动"),
++        ("驾车", "驾车"),
++        ("通勤必听", "通勤"),
++        ("Chill 放松", "放松"),
++        ("打游戏", "游戏")
++    ]
++
++    static func modes(for source: SearchProvider, neteaseIcons: [String: URL]) -> [PlatformListeningMode] {
++        if source == .qishui { return [] }
++        var list: [PlatformListeningMode] = []
++        let dailyIcon = neteaseIcons["每日推荐"]
++        let fmIcon = neteaseIcons["私人FM"] ?? neteaseIcons["私人漫游"]
++        switch source {
++        case .netease:
++            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: dailyIcon, iconTemplate: false))
++            list.append(.init(id: "personalFM", title: "私人漫游", kind: .personalFM, systemIcon: "wave.3.right.circle.fill", iconURL: fmIcon, iconTemplate: false))
++            list.append(.init(id: "heartbeat", title: "心动模式", kind: .heartbeat, systemIcon: "heart.circle.fill", iconURL: nil, iconTemplate: false))
++        case .kugou:
++            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: nil, iconTemplate: false))
++            list.append(.init(id: "personalFM", title: "私人漫游", kind: .personalFM, systemIcon: "wave.3.right.circle.fill", iconURL: nil, iconTemplate: false))
++        case .qq, .kuwo, .migu:
++            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: nil, iconTemplate: false))
++        case .qishui:
++            break
++        }
++        for scene in scenes {
++            list.append(.init(
++                id: "scene-\(scene.title)",
++                title: scene.title,
++                kind: .scene(keyword: scene.keyword),
++                systemIcon: "waveform",
++                iconURL: QishuiGlyphs.icon(scene.title),
++                iconTemplate: true
++            ))
++        }
++        return list
++    }
++}
++
++/// 场景歌单：在当前平台搜同名歌单 → 取第一张有歌的歌单。
++enum PlatformSceneSearch {
++    static func playlists(source: SearchProvider, keyword: String, limit: Int = 10) async -> [Playlist] {
++        switch source {
++        case .netease:
++            return (try? await NetEaseAPI.shared.searchPlaylists(keyword: keyword, limit: limit)) ?? []
++        case .qq:
++            return (try? await QQMusicAPI.shared.searchPlaylists(keyword: keyword, limit: limit)) ?? []
++        case .kugou:
++            return (try? await AdditionalCatalogSearchAPI.searchKugouPlaylists(keyword: keyword, limit: limit)) ?? []
++        case .kuwo:
++            return (try? await AdditionalCatalogSearchAPI.searchKuwoPlaylists(keyword: keyword, limit: limit)) ?? []
++        case .migu:
++            return (try? await AdditionalCatalogSearchAPI.searchMiguPlaylists(keyword: keyword, limit: limit)) ?? []
++        case .qishui:
++            return (try? await QishuiService.searchPlaylists(keyword: keyword, limit: limit)) ?? []
++        }
++    }
++
++    static func songs(for playlist: Playlist) async throws -> [Song] {
++        switch playlist.source {
++        case .netease:
++            return try await NetEaseAPI.shared.playlistTracks(id: playlist.id)
++        case .qq:
++            return try await QQMusicAPI.shared.playlistSongs(listID: playlist.id)
++        case .kugou:
++            return try await KugouMusicAPI.shared.playlistSongs(playlist: playlist)
++        case .kuwo, .migu:
++            return try await AdditionalCatalogSearchAPI.playlistSongs(source: playlist.source, id: playlist.id)
++        case .qishui:
++            let rawID = playlist.qishuiPlaylistID ?? String(playlist.id)
++            return try await QishuiService.playlistSongs(playlistID: rawID, type: 4)
++        }
++    }
++}
++
++/// 网易云首页金刚区官方图标（接口 /api/homepage/block/page 的 DRAGON_BALL 块：每日推荐 / 私人FM / 歌单 / 排行榜 …）。
++final class OfficialHomeIcons: ObservableObject {
++    static let shared = OfficialHomeIcons()
++    private static let cacheKey = "sonicove.officialHomeIcons.netease.v1"
++
++    @Published private(set) var netease: [String: URL] = [:]
++    private var didAttempt = false
++
++    private init() {
++        if let data = UserDefaults.standard.data(forKey: Self.cacheKey),
++           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
++            netease = decoded.compactMapValues { URL(string: $0) }
++        }
++    }
++
++    @MainActor
++    func loadNeteaseIfNeeded() async {
++        guard !didAttempt else { return }
++        didAttempt = true
++        if !netease.isEmpty { return }
++        let fetched = await Self.fetchNetease()
++        guard !fetched.isEmpty else {
++            didAttempt = false
++            return
++        }
++        netease = fetched
++        let stringMap = fetched.mapValues { $0.absoluteString }
++        if let data = try? JSONEncoder().encode(stringMap) {
++            UserDefaults.standard.set(data, forKey: Self.cacheKey)
++        }
++    }
++
++    private static func fetchNetease() async -> [String: URL] {
++        guard let url = URL(string: "https://music.163.com/api/homepage/block/page") else { return [:] }
++        var request = URLRequest(url: url)
++        request.httpMethod = "POST"
++        request.timeoutInterval = 15
++        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
++        request.setValue(
++            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 NeteaseMusic/9.1.0",
++            forHTTPHeaderField: "User-Agent"
++        )
++        request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
++        request.httpBody = Data("{}".utf8)
++        guard let (data, _) = try? await URLSession.shared.data(for: request),
++              let object = try? JSONSerialization.jsonObject(with: data),
++              let root = object as? [String: Any],
++              let dataObj = root["data"] as? [String: Any],
++              let blocks = dataObj["blocks"] as? [[String: Any]] else { return [:] }
++        var icons: [String: URL] = [:]
++        for block in blocks where (block["showType"] as? String) == "DRAGON_BALL" {
++            for creative in block["creatives"] as? [[String: Any]] ?? [] {
++                for resource in creative["resources"] as? [[String: Any]] ?? [] {
++                    guard let ui = resource["uiElement"] as? [String: Any],
++                          let title = (ui["mainTitle"] as? [String: Any])?["title"] as? String,
++                          !title.isEmpty, icons[title] == nil,
++                          let image = ui["image"] as? [String: Any] else { continue }
++                    let raw = (image["imageUrl2"] as? String) ?? (image["imageUrl"] as? String) ?? ""
++                    let fixed = raw.replacingOccurrences(of: "http://", with: "https://")
++                    if !fixed.isEmpty, let iconURL = URL(string: fixed) {
++                        icons[title] = iconURL
++                    }
++                }
++            }
++        }
++        return icons
++    }
++}
 diff --git a/Sonicove/LocalLibraryStore.swift b/Sonicove/LocalLibraryStore.swift
 --- a/Sonicove/LocalLibraryStore.swift
 +++ b/Sonicove/LocalLibraryStore.swift
@@ -11742,7 +12206,26 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
      private var accountButton: some View {
              Button {
                  if account.isLoggedIn {
-@@ -224,33 +216,24 @@
+@@ -170,10 +162,14 @@
+                         Button {
+                             Task { await playScene(scene) }
+                         } label: {
+-                            VStack(alignment: .leading, spacing: 6) {
+-                                Image(systemName: "waveform")
+-                                    .font(.system(size: 15, weight: .semibold))
+-                                    .foregroundStyle(Color.sonicoveAmber)
++                            VStack(alignment: .leading, spacing: 8) {
++                                RemoteIconView(
++                                    url: scene.iconURL ?? QishuiGlyphs.icon(scene.title),
++                                    systemName: "waveform",
++                                    size: 24,
++                                    template: true
++                                )
++                                .foregroundStyle(Color.sonicoveLabel.opacity(0.92))
+                                 Text(scene.title)
+                                     .font(SonicoveFont.appFont(13, .semibold))
+                                     .foregroundStyle(Color.sonicoveLabel)
+@@ -224,33 +220,24 @@
                  refreshToken = UUID()
              }
              ForEach(Array(chartSongs.prefix(20).enumerated()), id: \.element.identityKey) { index, song in
@@ -11792,7 +12275,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
              }
          }
      }
-@@ -393,6 +376,9 @@
+@@ -393,6 +380,9 @@
                  return
              }
              player.play(songs: page.songs, startAt: 0)
@@ -11805,7 +12288,16 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
 diff --git a/Sonicove/Qishui/QishuiListeningScenes.swift b/Sonicove/Qishui/QishuiListeningScenes.swift
 --- a/Sonicove/Qishui/QishuiListeningScenes.swift
 +++ b/Sonicove/Qishui/QishuiListeningScenes.swift
-@@ -46,6 +46,16 @@
+@@ -5,6 +5,8 @@
+     let title: String
+     let mode: String
+     let sceneID: Int?
++    /// 0.0.95：官方听歌模式图标（/luna/pc/feed/mode 的 url_info 拼出的官方 PNG，白色字形）
++    var iconURL: URL? = nil
+ 
+     var id: String { mode }
+ 
+@@ -46,6 +48,16 @@
          self.id = id
          duration = Int(max(0, song.duration))
          milliseconds = Int(min(position, max(0, song.duration)) * 1000)
@@ -11822,6 +12314,32 @@ diff --git a/Sonicove/Qishui/QishuiListeningScenes.swift b/Sonicove/Qishui/Qishu
      }
  
      var payload: [String: Any] {
+@@ -97,6 +109,15 @@
+ }
+ 
+ extension QishuiMusicAPI {
++    /// url_info: { uri, urls[], template_prefix } → 「urls[0] + uri + "~" + template_prefix + "-image.image"」（官方白色字形图）
++    static func sceneIconURL(_ raw: Any?) -> URL? {
++        guard let info = raw as? [String: Any],
++              let prefix = (info["urls"] as? [String])?.first(where: { !$0.isEmpty }),
++              let uri = info["uri"] as? String, !uri.isEmpty,
++              let template = info["template_prefix"] as? String, !template.isEmpty else { return nil }
++        return URL(string: prefix + uri + "~" + template + "-image.image")
++    }
++
+     func listeningScenes() async throws -> [QishuiListeningScene] {
+         let body = try await signedPCPost(path: "/luna/pc/feed/mode", payload: [:])
+         guard let blocks = body["feed_mode_block"] as? [[String: Any]] else {
+@@ -110,7 +131,8 @@
+             let title = Self.string(entry["text"])
+             guard let id = Int(Self.string(scene?["scene_mode_id"])), id >= 0,
+                   !mode.isEmpty, !title.isEmpty, seen.insert(mode).inserted else { return nil }
+-            return .init(title: title, mode: mode, sceneID: id)
++            let icon = Self.sceneIconURL(entry["url_info"])
++            return .init(title: title, mode: mode, sceneID: id, iconURL: icon)
+         }
+         return QishuiListeningScene.preferences + scenes
+     }
 diff --git a/Sonicove/Qishui/QishuiPlayback.swift b/Sonicove/Qishui/QishuiPlayback.swift
 --- a/Sonicove/Qishui/QishuiPlayback.swift
 +++ b/Sonicove/Qishui/QishuiPlayback.swift
@@ -12328,6 +12846,136 @@ diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackVi
      }
  
      private func scheduleLyricSelection(_ id: UUID) {
+diff --git a/Sonicove/RemoteIcon.swift b/Sonicove/RemoteIcon.swift
+new file mode 100644
+--- /dev/null
++++ b/Sonicove/RemoteIcon.swift
+@@ -0,0 +1,125 @@
++//
++//  RemoteIcon.swift
++//  Sonicove
++//
++//  0.0.95：官方图标（汽水听歌模式字形图 / 网易云首页入口图）远程加载 + 内存/磁盘缓存。
++//
++
++import SwiftUI
++import UIKit
++
++final class RemoteIconStore: @unchecked Sendable {
++    static let shared = RemoteIconStore()
++
++    private let memory = NSCache<NSURL, UIImage>()
++    private let diskDirectory: URL
++    private let session: URLSession
++
++    private init() {
++        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
++            ?? URL(fileURLWithPath: NSTemporaryDirectory())
++        diskDirectory = base.appendingPathComponent("SonicoveRemoteIcons", isDirectory: true)
++        try? FileManager.default.createDirectory(at: diskDirectory, withIntermediateDirectories: true)
++        let config = URLSessionConfiguration.default
++        config.timeoutIntervalForRequest = 12
++        config.timeoutIntervalForResource = 20
++        config.requestCachePolicy = .returnCacheDataElseLoad
++        session = URLSession(configuration: config)
++        memory.countLimit = 240
++    }
++
++    /// 内存 → 磁盘缓存（同步，可用于首帧立即出图）。
++    func cachedImage(for url: URL?) -> UIImage? {
++        guard let url else { return nil }
++        if let hit = memory.object(forKey: url as NSURL) { return hit }
++        guard let disk = diskImage(for: url) else { return nil }
++        memory.setObject(disk, forKey: url as NSURL)
++        return disk
++    }
++
++    func image(for url: URL?) async -> UIImage? {
++        guard let url else { return nil }
++        if let hit = cachedImage(for: url) { return hit }
++        var request = URLRequest(url: url)
++        request.setValue(
++            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
++            forHTTPHeaderField: "User-Agent"
++        )
++        request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
++        guard let (data, _) = try? await session.data(for: request),
++              let image = UIImage(data: data) else { return nil }
++        memory.setObject(image, forKey: url as NSURL)
++        writeDisk(image, for: url)
++        return image
++    }
++
++    private func fileURL(for url: URL) -> URL {
++        var hash: UInt64 = 0xcbf29ce484222325
++        for byte in url.absoluteString.utf8 {
++            hash ^= UInt64(byte)
++            hash = hash &* 0x100000001b3
++        }
++        return diskDirectory.appendingPathComponent(String(hash, radix: 16) + ".icon")
++    }
++
++    private func diskImage(for url: URL) -> UIImage? {
++        guard let data = try? Data(contentsOf: fileURL(for: url)) else { return nil }
++        return UIImage(data: data)
++    }
++
++    private func writeDisk(_ image: UIImage, for url: URL) {
++        guard let data = image.pngData() else { return }
++        try? data.write(to: fileURL(for: url), options: .atomic)
++    }
++}
++
++/// 官方图标视图：有 URL 时异步加载并缓存，失败/无 URL 时退回系统符号。
++/// `template == true`：单色字形图（按前景色着色）；`false`：官方彩色图原样显示。
++struct RemoteIconView: View {
++    let url: URL?
++    var systemName: String = "waveform"
++    var size: CGFloat = 22
++    var template: Bool = true
++
++    @State private var image: UIImage?
++
++    var body: some View {
++        Group {
++            if let image {
++                if template {
++                    Image(uiImage: image)
++                        .renderingMode(.template)
++                        .resizable()
++                        .interpolation(.high)
++                        .scaledToFit()
++                        .frame(width: size, height: size)
++                } else {
++                    Image(uiImage: image)
++                        .resizable()
++                        .interpolation(.high)
++                        .scaledToFit()
++                        .frame(width: size, height: size)
++                }
++            } else {
++                Image(systemName: systemName)
++                    .font(.system(size: size * 0.84, weight: .semibold))
++                    .frame(width: size, height: size)
++            }
++        }
++        .task(id: url) { await refresh() }
++    }
++
++    @MainActor
++    private func refresh() async {
++        let target = url
++        if let cached = RemoteIconStore.shared.cachedImage(for: target) {
++            image = cached
++            return
++        }
++        image = nil
++        guard let target else { return }
++        let loaded = await RemoteIconStore.shared.image(for: target)
++        guard !Task.isCancelled else { return }
++        if let loaded { image = loaded }
++    }
++}
 diff --git a/Sonicove/RootView.swift b/Sonicove/RootView.swift
 --- a/Sonicove/RootView.swift
 +++ b/Sonicove/RootView.swift
@@ -14294,8 +14942,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.94"
-+        CURRENT_PROJECT_VERSION: "94"
++        MARKETING_VERSION: "0.0.95"
++        CURRENT_PROJECT_VERSION: "95"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
