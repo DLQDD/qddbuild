@@ -1,0 +1,3 @@
+/Users/runner/work/qddbuild/qddbuild/src/Sonicove/ListeningModes.swift:144:151: error: extra argument 'localIcon' in call
+** BUILD FAILED **
+The following build commands failed:
