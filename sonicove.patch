@@ -8837,7 +8837,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +        qishuiFallbackTask?.cancel()
 +        let platforms = platformSwitchOrder(excluding: .qishui)
 +        let preferredQuality = NetworkAudioQuality.officialPreferred
-+        qishuiFallbackTask = Task { [weak self] in
++        qishuiFallbackTask = Task<Void, Never> { [weak self] in
 +            guard let self else { return }
 +            for platform in platforms {
 +                if Task.isCancelled { return }
