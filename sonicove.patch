@@ -6782,7 +6782,7 @@ new file mode 100644
 +    /// true：单色字形图（按前景色着色）；false：官方彩色图原样显示
 +    let iconTemplate: Bool
 +    /// 0.0.96：本地内嵌的官方图标 key（BundledModeIcons），有值时优先显示
-+    let localIcon: String? = nil
++    var localIcon: String? = nil
 +}
 +
 +enum PlatformListeningModes {
