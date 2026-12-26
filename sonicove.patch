@@ -14353,19 +14353,49 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
              }
          }
      }
-@@ -363,6 +367,11 @@
-         } else {
-             scenes = []
-         }
-+        // 0.0.115：汽水听歌模式卡片封面 = 该模式推荐流第一首歌的封面（后台预取，不阻塞页面）
+@@ -345,6 +349,15 @@
+         errorText = nil
+         defer { isLoading = false }
+ 
++        // 0.0.116：先拉听歌模式并立刻在后台预取各模式封面（不再等榜单 / 推荐歌单，早开始好几秒）
 +        if account.isLoggedIn {
++            scenes = (try? await QishuiService.listeningScenes()) ?? []
 +            let items = scenes.isEmpty ? QishuiListeningScene.preferences : scenes
 +            Task { await QishuiSceneCoverStore.shared.loadIfNeeded(items) }
++        } else {
++            scenes = []
 +        }
++
+         do {
+             charts = try await QishuiService.charts()
+             if let first = charts.first {
+@@ -357,12 +370,6 @@
+         }
+ 
+         recommended = (try? await QishuiService.recommendedPlaylists(limit: 12)) ?? []
+-
+-        if account.isLoggedIn {
+-            scenes = (try? await QishuiService.listeningScenes()) ?? []
+-        } else {
+-            scenes = []
+-        }
      }
  
      private func loadChart(_ chart: Playlist) async {
-@@ -393,6 +402,9 @@
+@@ -387,12 +394,21 @@
+ 
+     private func playScene(_ scene: QishuiListeningScene) async {
+         do {
+-            let page = try await QishuiService.sceneFirstPage(scene)
++            // 0.0.116：预取封面时已经拉到的第一页直接用，点开马上播（只等一次网络的情况没了）
++            let page: (songs: [Song], state: QishuiFeedState)
++            if let cached = await QishuiSceneCoverStore.shared.takeCachedFirstPage(for: scene) {
++                page = cached
++            } else {
++                page = try await QishuiService.sceneFirstPage(scene)
++            }
+             guard !page.songs.isEmpty else {
+                 errorText = sonicoveLocalized("这个听歌模式暂时没有返回歌曲", "No tracks returned")
                  return
              }
              player.play(songs: page.songs, startAt: 0)
@@ -14433,7 +14463,16 @@ diff --git a/Sonicove/Qishui/QishuiListeningScenes.swift b/Sonicove/Qishui/Qishu
 diff --git a/Sonicove/Qishui/QishuiMusicAPI.swift b/Sonicove/Qishui/QishuiMusicAPI.swift
 --- a/Sonicove/Qishui/QishuiMusicAPI.swift
 +++ b/Sonicove/Qishui/QishuiMusicAPI.swift
-@@ -1069,12 +1069,15 @@
+@@ -85,6 +85,8 @@
+         self.verificationHandler = verificationHandler
+         configuration.timeoutIntervalForRequest = 20
+         configuration.urlCache = nil
++        // 0.0.116：听歌模式封面并发预取（8 路）需要更多同主机连接
++        configuration.httpMaximumConnectionsPerHost = 12
+         // Manual cookies prevent requests made while validating another account
+         // from replacing the active account's session.
+         configuration.httpShouldSetCookies = false
+@@ -1069,12 +1071,15 @@
          let cookie = HTTPCookie.cookies(withResponseHeaderFields: headers, for: request.url!).map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
          return (body, cookie)
      }
@@ -14450,7 +14489,7 @@ diff --git a/Sonicove/Qishui/QishuiMusicAPI.swift b/Sonicove/Qishui/QishuiMusicA
          entry["signatureLength"] = passportSignatureLength ?? 0
          entry["msTokenLength"] = passportMSLength ?? 0
          entry["browserInfoPresent"] = (passportBrowserInfoLength ?? 0) > 0
-@@ -1086,7 +1089,7 @@
+@@ -1086,7 +1091,7 @@
          var entry = detail
          entry["stage"] = "verify-component"
          entry["step"] = detail["stage"] ?? "unknown"
@@ -14480,12 +14519,12 @@ diff --git a/Sonicove/Qishui/QishuiSceneCovers.swift b/Sonicove/Qishui/QishuiSce
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/Qishui/QishuiSceneCovers.swift
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,103 @@
 +import Foundation
 +
 +/// 0.0.115：汽水「听歌模式」卡片封面 = 该模式推荐流第一首歌的封面。
-+/// 每个模式第一条 Feed 请求比较重（带签名的 /luna/pc/feed/song-tab），
-+/// 所以限并发 3、结果存 UserDefaults，12 小时内不重复拉。
++/// 0.0.116：加快加载 —— 并发 3→8（URLSession 每主机连接数同步放宽）、封面结果再挂 48 小时、
++/// 并且把预取时拿到的第一页缓存下来：点开模式直接用预取结果立刻播放，不用再等一次 feed 请求。
 +final class QishuiSceneCoverStore: ObservableObject {
 +    static let shared = QishuiSceneCoverStore()
 +
@@ -14496,6 +14535,14 @@ new file mode 100644
 +    private let dateKey = "sonicove.qishui.sceneCover.at.v1"
 +    private var loadedAt = Date.distantPast
 +    private var failed = Set<String>()
++    /// 预取时顺手拿到的第一页（内存缓存，点开模式直接播）
++    private var firstPages: [String: (songs: [Song], state: QishuiFeedState)] = [:]
++
++    private struct SceneFetchResult {
++        let scene: QishuiListeningScene
++        let cover: URL?
++        let page: (songs: [Song], state: QishuiFeedState)?
++    }
 +
 +    private init() {
 +        if let data = UserDefaults.standard.data(forKey: coversKey),
@@ -14512,34 +14559,36 @@ new file mode 100644
 +    @MainActor
 +    func loadIfNeeded(_ scenes: [QishuiListeningScene], force: Bool = false) async {
 +        guard QishuiService.isLoggedIn else { return }
-+        let stale = Date().timeIntervalSince(loadedAt) > 12 * 3600
++        let stale = Date().timeIntervalSince(loadedAt) > 48 * 3600
 +        let pending = scenes.filter { scene in
 +            guard !scene.mode.isEmpty, !failed.contains(scene.mode) else { return false }
 +            return force || stale || covers[scene.mode] == nil
 +        }
 +        guard !pending.isEmpty else { return }
 +        var failureCount = 0
-+        await withTaskGroup(of: (QishuiListeningScene, URL?).self) { group in
++        await withTaskGroup(of: SceneFetchResult.self) { group in
 +            var next = 0
-+            let maxConcurrent = 3
++            let maxConcurrent = 8
 +            while next < min(maxConcurrent, pending.count) {
 +                let scene = pending[next]
 +                next += 1
-+                group.addTask { (scene, await QishuiSceneCoverStore.firstSongCover(scene)) }
++                group.addTask { await QishuiSceneCoverStore.fetch(scene) }
 +            }
 +            while let result = await group.next() {
 +                if Task.isCancelled { return }
-+                let (scene, cover) = result
-+                if let cover {
-+                    if covers[scene.mode] != cover { covers[scene.mode] = cover }
++                if let page = result.page, !page.songs.isEmpty {
++                    firstPages[result.scene.mode] = page
++                }
++                if let cover = result.cover {
++                    if covers[result.scene.mode] != cover { covers[result.scene.mode] = cover }
 +                } else {
 +                    failureCount += 1
-+                    failed.insert(scene.mode)
++                    failed.insert(result.scene.mode)
 +                }
 +                if next < pending.count, !Task.isCancelled {
 +                    let scene = pending[next]
 +                    next += 1
-+                    group.addTask { (scene, await QishuiSceneCoverStore.firstSongCover(scene)) }
++                    group.addTask { await QishuiSceneCoverStore.fetch(scene) }
 +                }
 +            }
 +        }
@@ -14547,6 +14596,13 @@ new file mode 100644
 +            loadedAt = Date()
 +        }
 +        persist()
++    }
++
++    /// 0.0.116：预取时已经拿到的第一页（取用后清掉，下次再点重新拉）
++    @MainActor
++    func takeCachedFirstPage(for scene: QishuiListeningScene) -> (songs: [Song], state: QishuiFeedState)? {
++        guard let page = firstPages.removeValue(forKey: scene.mode), !page.songs.isEmpty else { return nil }
++        return page
 +    }
 +
 +    private func persist() {
@@ -14557,13 +14613,13 @@ new file mode 100644
 +        UserDefaults.standard.set(loadedAt.timeIntervalSince1970, forKey: dateKey)
 +    }
 +
-+    /// 该模式推荐流第一首歌的封面
-+    private static func firstSongCover(_ scene: QishuiListeningScene) async -> URL? {
++    /// 该模式推荐流第一页 → 第一首歌封面
++    private static func fetch(_ scene: QishuiListeningScene) async -> SceneFetchResult {
 +        do {
 +            let page = try await QishuiService.sceneFirstPage(scene)
-+            return page.songs.first?.coverURL
++            return SceneFetchResult(scene: scene, cover: page.songs.first?.coverURL, page: page)
 +        } catch {
-+            return nil
++            return SceneFetchResult(scene: scene, cover: nil, page: nil)
 +        }
 +    }
 +}
@@ -17179,8 +17235,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.115"
-+        CURRENT_PROJECT_VERSION: "115"
++        MARKETING_VERSION: "0.0.116"
++        CURRENT_PROJECT_VERSION: "116"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
