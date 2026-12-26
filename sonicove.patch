@@ -6737,6 +6737,386 @@ diff --git a/Sonicove/FavoritesStore.swift b/Sonicove/FavoritesStore.swift
          }
      }
  
+diff --git a/Sonicove/GuessRecommendation.swift b/Sonicove/GuessRecommendation.swift
+new file mode 100644
+--- /dev/null
++++ b/Sonicove/GuessRecommendation.swift
+@@ -0,0 +1,375 @@
++import Foundation
++
++/// 0.0.112：本地「猜你喜欢」推荐引擎（网易云 / QQ / 酷狗 / 酷我 / 咪咕 5 个平台共用）。
++///
++/// 按通用推荐系统的做法在本地算：
++/// 1. 用户画像：最近播放（越近权重越高、叠加播放次数）+ 正在播放 / 待播队列 + 红心 + 本地歌单
++///    → 歌手口味权重表、歌名 / 专辑关键词（中文二元组 + 英文单词）权重表；
++/// 2. 多路召回：平台官方个性化（私人 FM / 雷达 / 官方推荐歌单 / 咪咕为你精选）、平台官方榜单、
++///    按口味歌手搜索、按最近在听歌名搜索；
++/// 3. 粗排打分：渠道先验分 + 4.0×歌手口味 + 1.1×关键词口味 − 已红心 / 最近播过的惩罚；
++/// 4. 重排：同歌手打散（最近 12 首内同歌手不重复、单歌手总数上限），每 8 首插 1 首口味外探索；
++/// 5. 不足 200 首用平台官方榜单补齐。
++enum GuessRecommendationEngine {
++    static let targetCount = PlatformDailyFeed.targetCount
++
++    enum RecallChannel {
++        case artist
++        case name
++    }
++
++    struct TasteProfile {
++        /// key = 归一化歌手名（小写、去空白符号）
++        var artistWeights: [String: Double] = [:]
++        /// key 对应的原始歌手名（用于搜索关键词）
++        var artistLabels: [String: String] = [:]
++        var tokenWeights: [String: Double] = [:]
++        var recentNames: [String] = []
++        /// 最近播放过的歌（推荐时排除）
++        var playedKeys: Set<String> = []
++        /// 已红心的歌（推荐时排除）
++        var likedKeys: Set<String> = []
++
++        var topArtists: [String] {
++            artistWeights.sorted { $0.value > $1.value }
++                .prefix(5)
++                .compactMap { artistLabels[$0.key] ?? $0.key }
++        }
++    }
++
++    private struct Ranked {
++        let song: Song
++        let key: String
++        let score: Double
++        let artistKey: String
++        let artistAffinity: Double
++        /// 口味外的歌 = 探索候选
++        var explore: Bool { artistAffinity <= 0.001 }
++    }
++
++    // MARK: - 入口
++
++    static func songs(for source: SearchProvider, limit: Int = targetCount) async -> [Song] {
++        guard source != .qishui else { return [] }
++        let profile = buildProfile()
++
++        async let officialPersonalizedTask = PlatformGuessFeed.seedSongs(for: source)
++        async let officialPoolTask = PlatformDailyFeed.songs(for: source)
++        let personalized = await officialPersonalizedTask
++        let officialPool = await officialPoolTask
++
++        // 口味召回：Top 歌手 + 最近在听的歌名，并发搜索
++        var queries: [(keyword: String, channel: RecallChannel)] = profile.topArtists.map { (keyword: $0, channel: RecallChannel.artist) }
++        queries += profile.recentNames.prefix(2).map { (keyword: $0, channel: RecallChannel.name) }
++        var recalled: [(channel: RecallChannel, songs: [Song])] = []
++        if !queries.isEmpty {
++            let results = await withTaskGroup(of: (Int, [Song]).self, returning: [[Song]].self) { group in
++                for (index, query) in queries.enumerated() {
++                    let count: Int
++                    switch query.channel {
++                    case .artist: count = 30
++                    case .name: count = 12
++                    }
++                    group.addTask {
++                        (index, await GuessRecommendationEngine.searchSongs(source: source, keyword: query.keyword, limit: count))
++                    }
++                }
++                var slots = [[Song]](repeating: [], count: queries.count)
++                for await (index, songs) in group where slots.indices.contains(index) {
++                    slots[index] = songs
++                }
++                return slots
++            }
++            recalled = queries.enumerated().map { (channel: queries[$0.offset].channel, songs: results[$0.offset]) }
++        }
++
++        // MARK: 打分（同一首歌只保留最高分）
++        var best: [String: Ranked] = [:]
++        func consider(_ song: Song, prior: Double) {
++            guard !song.name.isEmpty else { return }
++            let key = dedupeKey(song)
++            let affinity = artistAffinity(song, profile: profile)
++            let tokens = tokenAffinity(song, profile: profile)
++            var score = prior + 4.0 * affinity + 1.1 * tokens
++            if profile.likedKeys.contains(song.identityKey) { score -= 2.4 }
++            if profile.playedKeys.contains(song.identityKey) { score -= 3.2 }
++            if let existing = best[key], existing.score >= score { return }
++            best[key] = Ranked(song: song, key: key, score: score,
++                               artistKey: artistKey(song), artistAffinity: affinity)
++        }
++
++        for (index, song) in personalized.enumerated() {
++            consider(song, prior: 1.7 - Double(index) * 0.004)
++        }
++        for (index, song) in officialPool.enumerated() {
++            consider(song, prior: 1.1 - Double(index) * 0.003)
++        }
++        for group in recalled {
++            switch group.channel {
++            case .artist:
++                for (index, song) in group.songs.enumerated() {
++                    let affinity = artistAffinity(song, profile: profile)
++                    let tokens = tokenAffinity(song, profile: profile)
++                    guard affinity > 0.001 || tokens > 0.05 else { continue }
++                    consider(song, prior: 0.85 - Double(index) * 0.003)
++                }
++            case .name:
++                for (index, song) in group.songs.enumerated() {
++                    let affinity = artistAffinity(song, profile: profile)
++                    let tokens = tokenAffinity(song, profile: profile)
++                    guard affinity > 0.001 || tokens > 0.15 else { continue }
++                    consider(song, prior: 0.6 - Double(index) * 0.002)
++                }
++            }
++        }
++
++        // MARK: 重排（打散同歌手 + 探索槽）
++        let ranked = best.values.sorted { $0.score > $1.score }
++        var pool = ranked
++        var explorePool = ranked.filter(\.explore)
++        var out: [Song] = []
++        var used = Set<String>()
++        var artistTotals: [String: Int] = [:]
++        var artistWindow: [String] = []
++
++        func popAndAppend(_ item: Ranked) {
++            used.insert(item.key)
++            artistTotals[item.artistKey, default: 0] += 1
++            artistWindow.append(item.artistKey)
++            if artistWindow.count > 12 { artistWindow.removeFirst() }
++            out.append(item.song)
++        }
++
++        while out.count < limit && out.count < pool.count {
++            // 探索槽：每 8 首插 1 首口味外的歌（新鲜度）
++            if out.count > 0, out.count % 8 == 7,
++               let index = explorePool.firstIndex(where: { !used.contains($0.key) && artistTotals[$0.artistKey, default: 0] < 2 }) {
++                popAndAppend(explorePool.remove(at: index))
++                continue
++            }
++            // 严格档：相邻不同歌手、最近 12 首内同歌手不重复、单歌手最多 8 首
++            var chosen = pool.firstIndex { item in
++                guard !used.contains(item.key) else { return false }
++                let artist = item.artistKey
++                if artistWindow.last == artist { return false }
++                if artistWindow.contains(artist) { return false }
++                return artistTotals[artist, default: 0] < 8
++            }
++            // 放宽一档：最近 8 首内同歌手最多 2 次、单歌手最多 12 首
++            if chosen == nil {
++                chosen = pool.firstIndex { item in
++                    guard !used.contains(item.key) else { return false }
++                    let artist = item.artistKey
++                    if artistWindow.last == artist { return false }
++                    let windowCount = artistWindow.suffix(8).filter { $0 == artist }.count
++                    return windowCount < 2 && artistTotals[artist, default: 0] < 12
++                }
++            }
++            // 最后一档：只限单歌手总数
++            if chosen == nil {
++                chosen = pool.firstIndex { item in
++                    !used.contains(item.key) && artistTotals[item.artistKey, default: 0] < 16
++                }
++            }
++            // 单歌手霸榜（如只有一位歌手的口味）→ 取剩余最高分
++            if chosen == nil {
++                chosen = pool.firstIndex { !used.contains($0.key) }
++            }
++            guard let index = chosen else { break }
++            popAndAppend(pool[index])
++        }
++
++        if out.count < limit {
++            return await PlatformDailyFeed.fill(source: source, seed: out)
++        }
++        return Array(out.prefix(limit))
++    }
++
++    // MARK: - 用户画像
++
++    private static func buildProfile() -> TasteProfile {
++        var profile = TasteProfile()
++        var rawArtists: [String: Double] = [:]
++        var rawTokens: [String: Double] = [:]
++
++        func addTaste(_ song: Song, weight: Double) {
++            guard weight > 0 else { return }
++            let parts = artistParts(song)
++            var keys: [String] = []
++            for part in parts {
++                let key = normalizedText(part)
++                guard !key.isEmpty else { continue }
++                if profile.artistLabels[key] == nil { profile.artistLabels[key] = part }
++                keys.append(key)
++            }
++            if !keys.isEmpty {
++                let share = weight / Double(keys.count)
++                for key in keys { rawArtists[key, default: 0] += share }
++            }
++            let tokens = songTokens(song)
++            if !tokens.isEmpty {
++                let share = weight / Double(tokens.count)
++                for token in tokens { rawTokens[token, default: 0] += share }
++            }
++        }
++
++        let player = PlayerManager.shared
++        let history = Array(player.history.prefix(50))
++        for (index, song) in history.enumerated() {
++            let recency = max(0.25, 1.0 - Double(index) * 0.03)
++            let plays = min(Double(player.playCounts[song.identityKey] ?? 0), 6)
++            addTaste(song, weight: recency * (1.0 + plays * 0.25))
++            profile.playedKeys.insert(song.identityKey)
++        }
++        if let current = player.currentSong {
++            addTaste(current, weight: 0.9)
++        }
++        for song in player.queue.prefix(12) {
++            addTaste(song, weight: 0.35)
++        }
++
++        let favorites = FavoritesStore.shared
++        let liked = favorites.neteaseFavoriteSongs + favorites.qqFavoriteSongs
++            + favorites.kugouFavoriteSongs + favorites.kugouOfficialFavoriteSongs
++        for song in liked {
++            addTaste(song, weight: 1.8)
++            profile.likedKeys.insert(song.identityKey)
++        }
++        for playlist in LocalLibraryStore.shared.playlists {
++            for song in playlist.songs.prefix(100) {
++                addTaste(song, weight: 0.5)
++            }
++        }
++
++        // 最近在听（用于按歌名做相似召回）
++        var recentNames: [String] = []
++        var seenNames = Set<String>()
++        let seeds: [Song] = (player.currentSong.map { [$0] } ?? []) + history
++        for song in seeds {
++            let name = normalizedText(song.name)
++            guard !name.isEmpty, seenNames.insert(name).inserted else { continue }
++            recentNames.append(song.name)
++            if recentNames.count >= 4 { break }
++        }
++        profile.recentNames = recentNames
++
++        // 归一化：最高权重 = 1
++        if let maxArtist = rawArtists.values.max(), maxArtist > 0 {
++            for (key, value) in rawArtists { profile.artistWeights[key] = value / maxArtist }
++        }
++        if let maxToken = rawTokens.values.max(), maxToken > 0 {
++            for (key, value) in rawTokens { profile.tokenWeights[key] = value / maxToken }
++        }
++        return profile
++    }
++
++    // MARK: - 相似度
++
++    private static func artistAffinity(_ song: Song, profile: TasteProfile) -> Double {
++        var best = 0.0
++        for key in artistKeys(song) {
++            best = max(best, profile.artistWeights[key] ?? 0)
++        }
++        return min(1.0, best)
++    }
++
++    private static func tokenAffinity(_ song: Song, profile: TasteProfile) -> Double {
++        var sum = 0.0
++        for token in songTokens(song) {
++            sum += profile.tokenWeights[token] ?? 0
++        }
++        return min(1.0, sum / 3.0)
++    }
++
++    private static func artistKey(_ song: Song) -> String {
++        artistKeys(song).first ?? "unknown-\(song.id)"
++    }
++
++    private static func artistParts(_ song: Song) -> [String] {
++        song.artists
++            .components(separatedBy: CharacterSet(charactersIn: "/、,&"))
++            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
++            .filter { !$0.isEmpty }
++    }
++
++    private static func artistKeys(_ song: Song) -> [String] {
++        artistParts(song).map { normalizedText($0) }.filter { !$0.isEmpty }
++    }
++
++    private static func dedupeKey(_ song: Song) -> String {
++        "\(song.source.rawValue)|\(normalizedText(song.name))|\(normalizedText(song.artists))"
++    }
++
++    static func normalizedText(_ text: String) -> String {
++        var out = ""
++        for character in text.lowercased() where character.isLetter || character.isNumber {
++            out.append(character)
++        }
++        return out
++    }
++
++    /// 歌名 + 专辑关键词：英文 / 数字按单词（≥2 字符）、中文按二元组
++    static func songTokens(_ song: Song) -> [String] {
++        var tokens = Set<String>()
++        for part in [song.name, song.album] {
++            for token in textTokens(part) { tokens.insert(token) }
++        }
++        return Array(tokens)
++    }
++
++    static func textTokens(_ text: String) -> [String] {
++        var tokens = Set<String>()
++        var latin = ""
++        var han = ""
++        func flushLatin() {
++            if latin.count >= 2 { tokens.insert(latin) }
++            latin = ""
++        }
++        func flushHan() {
++            let characters = Array(han)
++            if characters.count >= 2 {
++                for index in 0..<(characters.count - 1) {
++                    tokens.insert(String(characters[index...index + 1]))
++                }
++            }
++            han = ""
++        }
++        for character in text.lowercased() {
++            let scalar = character.unicodeScalars.first?.value ?? 0
++            if scalar >= 0x4E00 && scalar <= 0x9FFF {
++                flushLatin()
++                han.append(character)
++            } else if character.isLetter || character.isNumber {
++                flushHan()
++                latin.append(character)
++            } else {
++                flushLatin()
++                flushHan()
++            }
++        }
++        flushLatin()
++        flushHan()
++        return Array(tokens)
++    }
++
++    // MARK: - 各平台搜索（召回用）
++
++    static func searchSongs(source: SearchProvider, keyword: String, limit: Int) async -> [Song] {
++        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !trimmed.isEmpty else { return [] }
++        switch source {
++        case .netease:
++            return (try? await NetEaseAPI.shared.search(keyword: trimmed, limit: limit)) ?? []
++        case .qq:
++            return (try? await QQMusicAPI.shared.searchSongs(keyword: trimmed, limit: limit)) ?? []
++        case .kugou:
++            return (try? await KugouMusicAPI.shared.searchSongs(keyword: trimmed, limit: limit)) ?? []
++        case .kuwo:
++            return (try? await AdditionalCatalogSearchAPI.searchKuwo(keyword: trimmed, limit: limit)) ?? []
++        case .migu:
++            return (try? await AdditionalCatalogSearchAPI.searchMigu(keyword: trimmed, limit: limit)) ?? []
++        case .qishui:
++            return []
++        }
++    }
++}
 diff --git a/Sonicove/ImageFileCache.swift b/Sonicove/ImageFileCache.swift
 --- a/Sonicove/ImageFileCache.swift
 +++ b/Sonicove/ImageFileCache.swift
@@ -7566,7 +7946,7 @@ diff --git a/Sonicove/ListeningModes.swift b/Sonicove/ListeningModes.swift
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/ListeningModes.swift
-@@ -0,0 +1,521 @@
+@@ -0,0 +1,520 @@
 +//
 +//  ListeningModes.swift
 +//  Sonicove
@@ -8081,11 +8461,10 @@ new file mode 100644
 +        }
 +    }
 +
-+    /// 猜你喜欢（个性化在前，官方榜单补齐到 200 首）
++    /// 猜你喜欢（0.0.112：本地推荐引擎 = 口味画像 + 多路召回 + 打分 + 打散重排，不足 200 榜单补齐）
 +    static func songs(for source: SearchProvider) async -> [Song] {
 +        guard source != .qishui else { return [] }
-+        let seed = await seedSongs(for: source)
-+        return await PlatformDailyFeed.fill(source: source, seed: seed)
++        return await GuessRecommendationEngine.songs(for: source)
 +    }
 +}
 diff --git a/Sonicove/LocalLibraryStore.swift b/Sonicove/LocalLibraryStore.swift
@@ -16382,8 +16761,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.111"
-+        CURRENT_PROJECT_VERSION: "111"
++        MARKETING_VERSION: "0.0.112"
++        CURRENT_PROJECT_VERSION: "112"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
