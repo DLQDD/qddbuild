@@ -9741,25 +9741,88 @@ diff --git a/Sonicove/LoginView.swift b/Sonicove/LoginView.swift
 diff --git a/Sonicove/MiniPlayerView.swift b/Sonicove/MiniPlayerView.swift
 --- a/Sonicove/MiniPlayerView.swift
 +++ b/Sonicove/MiniPlayerView.swift
-@@ -124,14 +124,14 @@
+@@ -78,8 +78,15 @@
+         isIPadLandscape ? .ultraThinMaterial : .regularMaterial
+     }
+ 
++    /// 0.0.121：iPad 上迷你播放器整体等比放大（封面、歌名、歌词、按键一起放大）。
++    /// 只作用于 dock 胶囊（iPad 侧边栏 / 底部停靠），系统 Tab 附件保持系统尺寸。
++    private var layoutScale: CGFloat {
++        guard presentation.drawsBackground, UIDevice.current.userInterfaceIdiom == .pad else { return 1 }
++        return 1.3
++    }
++
+     private var content: some View {
+-        HStack(spacing: 4) {
++        HStack(spacing: 4 * layoutScale) {
+             Button(action: showNowPlaying) {
+                 trackSummary
+             }
+@@ -88,7 +95,7 @@
+             .accessibilityHint("打开正在播放")
+ 
+             if !presentation.isInline {
+-                PlayerTransportButton(icon: "backward.fill", label: "上一首") {
++                PlayerTransportButton(icon: "backward.fill", label: "上一首", scale: layoutScale) {
+                     player.previous()
+                 }
+             }
+@@ -96,42 +103,43 @@
+             PlayerTransportButton(
+                 icon: player.isPlaying ? "pause.fill" : "play.fill",
+                 label: player.isPlaying ? "暂停" : "播放",
+-                weight: .bold
++                weight: .bold,
++                scale: layoutScale
+             ) {
+                 player.togglePlayPause()
+             }
+ 
+             if !presentation.isInline {
+-                PlayerTransportButton(icon: "forward.fill", label: "下一首") {
++                PlayerTransportButton(icon: "forward.fill", label: "下一首", scale: layoutScale) {
+                     player.next()
+                 }
+             }
+         }
+-        .padding(.leading, 12)
+-        .padding(.trailing, 6)
+-        .padding(.vertical, 4)
++        .padding(.leading, 12 * layoutScale)
++        .padding(.trailing, 6 * layoutScale)
++        .padding(.vertical, 4 * layoutScale)
+         .frame(maxWidth: .infinity)
+     }
+ 
+     private var trackSummary: some View {
+-        HStack(alignment: .top, spacing: 8) {
++        HStack(alignment: .top, spacing: 8 * layoutScale) {
+             CoverImage(
+                 url: player.currentSong?.coverURL,
+                 song: player.currentSong,
+-                size: presentation.isInline ? 28 : 32,
+-                cornerRadius: 7
++                size: (presentation.isInline ? 28 : 32) * layoutScale,
++                cornerRadius: 7 * layoutScale
+             )
              .id(player.currentSong?.identityKey ?? "sonicove-mini-player-empty")
              .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
  
 -            VStack(alignment: .leading, spacing: presentation.isInline ? 2 : 3) {
-+            VStack(alignment: .leading, spacing: presentation.isInline ? 2 : 2) {
++            VStack(alignment: .leading, spacing: 2 * layoutScale) {
                  Text(player.currentSong?.name ?? "")
 -                    .font(.system(size: presentation.isInline ? 10 : 13, weight: .semibold))
-+                    .font(.system(size: presentation.isInline ? 11 : 15, weight: .semibold))
++                    .font(.system(size: (presentation.isInline ? 11 : 15) * layoutScale, weight: .semibold))
                      .foregroundStyle(.primary)
                      .lineLimit(1)
  
                  Text(currentLyricLine?.text ?? player.currentSong?.artists ?? "")
 -                    .font(.system(size: presentation.isInline ? 8 : 10))
-+                    .font(.system(size: presentation.isInline ? 10.5 : 13.5, weight: .medium))
++                    .font(.system(size: (presentation.isInline ? 10.5 : 13.5) * layoutScale, weight: .medium))
                      .foregroundStyle(.secondary)
                      .lineLimit(1)
                      .truncationMode(.tail)
-@@ -175,6 +175,10 @@
+@@ -175,6 +183,10 @@
              raw = await KugouMusicAPI.shared.lyric(hash: hash, duration: song.duration)
          } else if song.source == .qq, let mid = song.qqMid {
              raw = try? await QQMusicAPI.shared.lyric(songmid: mid)
@@ -9770,6 +9833,27 @@ diff --git a/Sonicove/MiniPlayerView.swift b/Sonicove/MiniPlayerView.swift
          } else if song.source == .netease {
              raw = try? await NetEaseAPI.shared.lyric(id: song.id)
          }
+@@ -188,6 +200,8 @@
+     let icon: String
+     let label: String
+     var weight: Font.Weight = .semibold
++    /// 0.0.121：iPad 上按比例放大的系数（iPhone 恒为 1）
++    var scale: CGFloat = 1
+     let action: () -> Void
+ 
+     var body: some View {
+@@ -196,9 +210,9 @@
+             action()
+         } label: {
+             Image(systemName: icon)
+-                .font(.system(size: 15, weight: weight))
++                .font(.system(size: 15 * scale, weight: weight))
+                 .foregroundStyle(.primary)
+-                .frame(width: 44, height: 44)
++                .frame(width: 44 * scale, height: 44 * scale)
+                 .contentShape(Rectangle())
+         }
+         .buttonStyle(GlassPressButtonStyle())
 diff --git a/Sonicove/Models.swift b/Sonicove/Models.swift
 --- a/Sonicove/Models.swift
 +++ b/Sonicove/Models.swift
@@ -17496,8 +17580,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.120"
-+        CURRENT_PROJECT_VERSION: "120"
++        MARKETING_VERSION: "0.0.121"
++        CURRENT_PROJECT_VERSION: "121"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
