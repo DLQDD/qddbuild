@@ -14216,7 +14216,13 @@ diff --git a/Sonicove/Qishui/QishuiBridge.swift b/Sonicove/Qishui/QishuiBridge.s
 diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDiscoverView.swift
 --- a/Sonicove/Qishui/QishuiDiscoverView.swift
 +++ b/Sonicove/Qishui/QishuiDiscoverView.swift
-@@ -15,6 +15,8 @@
+@@ -10,11 +10,14 @@
+ //
+ 
+ import SwiftUI
++import UIKit
+ 
+ struct QishuiDiscoverView: View {
      @EnvironmentObject private var player: PlayerManager
      @EnvironmentObject private var theme: ThemeStore
      @ObservedObject private var account = QishuiAccountStore.shared
@@ -14225,7 +14231,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
  
      /// true：作为首页「推荐」板块内嵌渲染（不再自带滚动容器与导航标题）。
      var embedded: Bool = false
-@@ -46,6 +48,7 @@
+@@ -46,6 +49,7 @@
                          .padding(.horizontal, contentInset)
                          .padding(.top, 8)
                  }
@@ -14233,7 +14239,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
                  .background(GlassBackdrop())
                  .navigationTitle(sonicoveLocalized("推荐", "Recommend"))
                  .navigationBarTitleDisplayMode(.inline)
-@@ -64,9 +67,7 @@
+@@ -64,9 +68,7 @@
  
      private var content: some View {
          LazyVStack(alignment: .leading, spacing: 22) {
@@ -14244,7 +14250,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
                  platformCapsule
              }
              listeningModes
-@@ -124,14 +125,7 @@
+@@ -124,14 +126,7 @@
          }
      }
  
@@ -14260,7 +14266,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
      private var accountButton: some View {
              Button {
                  if account.isLoggedIn {
-@@ -170,19 +164,49 @@
+@@ -170,19 +165,49 @@
                          Button {
                              Task { await playScene(scene) }
                          } label: {
@@ -14322,7 +14328,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
                          }
                          .buttonStyle(GlassPressButtonStyle(scale: 0.97))
                      }
-@@ -224,33 +248,24 @@
+@@ -224,33 +249,24 @@
                  refreshToken = UUID()
              }
              ForEach(Array(chartSongs.prefix(20).enumerated()), id: \.element.identityKey) { index, song in
@@ -14372,7 +14378,33 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
              }
          }
      }
-@@ -345,6 +360,15 @@
+@@ -311,21 +327,11 @@
+         }
+     }
+ 
++    /// 0.0.118：汽水页封面（榜单 / 推荐歌单）走全局封面缓存（内存 + URLCache + 磁盘），
++    /// 刷新时不再用 AsyncImage 重新下载，秒出且掉网也能显示已缓存过的
+     private func cover(_ url: URL?) -> some View {
+-        Group {
+-            if let url {
+-                AsyncImage(url: url) { phase in
+-                    if let image = phase.image {
+-                        image.resizable().scaledToFill()
+-                    } else {
+-                        placeholderCover
+-                    }
+-                }
+-            } else {
+-                placeholderCover
+-            }
+-        }
+-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
++        QishuiCachedCover(url: url)
++            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+     }
+ 
+     private var placeholderCover: some View {
+@@ -345,6 +351,15 @@
          errorText = nil
          defer { isLoading = false }
  
@@ -14388,7 +14420,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
          do {
              charts = try await QishuiService.charts()
              if let first = charts.first {
-@@ -357,12 +381,6 @@
+@@ -357,12 +372,6 @@
          }
  
          recommended = (try? await QishuiService.recommendedPlaylists(limit: 12)) ?? []
@@ -14401,7 +14433,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
      }
  
      private func loadChart(_ chart: Playlist) async {
-@@ -387,12 +405,21 @@
+@@ -387,15 +396,88 @@
  
      private func playScene(_ scene: QishuiListeningScene) async {
          do {
@@ -14424,6 +14456,73 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
              SonicoveHaptics.success()
          } catch {
              errorText = error.localizedDescription
+         }
+     }
+ }
++
++
++/// 0.0.118：汽水页封面（榜单 / 推荐歌单）—— 复用全局封面缓存（内存 + URLCache + 磁盘），
++/// 不再用 AsyncImage 每次刷新重新下载。
++private struct QishuiCachedCover: View {
++    let url: URL?
++    @State private var image: UIImage?
++    @State private var failed = false
++
++    var body: some View {
++        Color.sonicoveGlassFill
++            .overlay {
++                if let image {
++                    Image(uiImage: image)
++                        .resizable()
++                        .scaledToFill()
++                } else if failed || url == nil {
++                    Image(systemName: "music.note")
++                        .font(.system(size: 18, weight: .semibold))
++                        .foregroundStyle(Color.sonicoveComment)
++                } else {
++                    ProgressView().scaleEffect(0.7)
++                }
++            }
++            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
++            .task(id: url) { await load() }
++    }
++
++    @MainActor
++    private func load() async {
++        guard let url else {
++            image = nil
++            failed = false
++            return
++        }
++        if let cached = SonicoveCoverImageStore.cachedImage(for: url) {
++            image = cached
++            failed = false
++            return
++        }
++        image = nil
++        failed = false
++        let loaded = await Self.fetch(url)
++        guard !Task.isCancelled else { return }
++        if let loaded {
++            SonicoveCoverImageStore.cacheImage(loaded, for: url)
++            if let data = loaded.jpegData(compressionQuality: 0.85) {
++                SonicoveCoverImageStore.persist(data: data, for: url)
++            }
++            image = loaded
++        } else {
++            failed = true
++        }
++    }
++
++    private static func fetch(_ url: URL) async -> UIImage? {
++        var request = URLRequest(url: url)
++        request.cachePolicy = .returnCacheDataElseLoad
++        guard let (data, response) = try? await SonicoveCoverImageStore.session.data(for: request),
++              let http = response as? HTTPURLResponse,
++              200..<300 ~= http.statusCode else { return nil }
++        return UIImage(data: data)
++    }
++}
 diff --git a/Sonicove/Qishui/QishuiListeningScenes.swift b/Sonicove/Qishui/QishuiListeningScenes.swift
 --- a/Sonicove/Qishui/QishuiListeningScenes.swift
 +++ b/Sonicove/Qishui/QishuiListeningScenes.swift
@@ -14538,12 +14637,14 @@ diff --git a/Sonicove/Qishui/QishuiSceneCovers.swift b/Sonicove/Qishui/QishuiSce
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/Qishui/QishuiSceneCovers.swift
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,135 @@
 +import Foundation
 +
 +/// 0.0.115：汽水「听歌模式」卡片封面 = 该模式推荐流第一首歌的封面。
 +/// 0.0.116：加快加载 —— 并发 3→8（URLSession 每主机连接数同步放宽）、封面结果再挂 48 小时、
 +/// 并且把预取时拿到的第一页缓存下来：点开模式直接用预取结果立刻播放，不用再等一次 feed 请求。
++/// 0.0.118：更稳 —— 每拿到一张封面立刻落盘（中途退出也不丢）、失败的最多重试 3 轮（不再一次失败就整场不显示）、
++/// 同模式正在拉时不重复拉。
 +final class QishuiSceneCoverStore: ObservableObject {
 +    static let shared = QishuiSceneCoverStore()
 +
@@ -14553,7 +14654,10 @@ new file mode 100644
 +    private let coversKey = "sonicove.qishui.sceneCover.v1"
 +    private let dateKey = "sonicove.qishui.sceneCover.at.v1"
 +    private var loadedAt = Date.distantPast
-+    private var failed = Set<String>()
++    /// 本轮重试 3 次仍失败的模式（本次会话不再拉，下次启动再试）
++    private var hardFailed = Set<String>()
++    /// 正在拉的模式（避免 load() 重入时重复请求）
++    private var running = Set<String>()
 +    /// 预取时顺手拿到的第一页（内存缓存，点开模式直接播）
 +    private var firstPages: [String: (songs: [Song], state: QishuiFeedState)] = [:]
 +
@@ -14579,17 +14683,43 @@ new file mode 100644
 +    func loadIfNeeded(_ scenes: [QishuiListeningScene], force: Bool = false) async {
 +        guard QishuiService.isLoggedIn else { return }
 +        let stale = Date().timeIntervalSince(loadedAt) > 48 * 3600
-+        let pending = scenes.filter { scene in
-+            guard !scene.mode.isEmpty, !failed.contains(scene.mode) else { return false }
++        var pending = scenes.filter { scene in
++            guard !scene.mode.isEmpty, !running.contains(scene.mode), !hardFailed.contains(scene.mode) else { return false }
 +            return force || stale || covers[scene.mode] == nil
 +        }
 +        guard !pending.isEmpty else { return }
-+        var failureCount = 0
++        var failures: [QishuiListeningScene] = []
++        for attempt in 0..<3 {
++            if Task.isCancelled { break }
++            if attempt > 0 {
++                // 失败的多半是并发/网络抖动，稍等再补一轮
++                try? await Task.sleep(nanoseconds: 600_000_000)
++                if Task.isCancelled { break }
++            }
++            let retry = await fetchBatch(pending)
++            failures = retry
++            pending = retry
++            if retry.isEmpty { break }
++        }
++        for scene in failures {
++            hardFailed.insert(scene.mode)
++        }
++        if failures.isEmpty {
++            loadedAt = Date()
++        }
++        persist()
++    }
++
++    /// 一批并发 8 拉取；返回失败的（供下一轮重试）
++    @MainActor
++    private func fetchBatch(_ batch: [QishuiListeningScene]) async -> [QishuiListeningScene] {
++        for scene in batch { running.insert(scene.mode) }
++        var retry: [QishuiListeningScene] = []
 +        await withTaskGroup(of: SceneFetchResult.self) { group in
 +            var next = 0
 +            let maxConcurrent = 8
-+            while next < min(maxConcurrent, pending.count) {
-+                let scene = pending[next]
++            while next < min(maxConcurrent, batch.count) {
++                let scene = batch[next]
 +                next += 1
 +                group.addTask { await QishuiSceneCoverStore.fetch(scene) }
 +            }
@@ -14599,22 +14729,23 @@ new file mode 100644
 +                    firstPages[result.scene.mode] = page
 +                }
 +                if let cover = result.cover {
-+                    if covers[result.scene.mode] != cover { covers[result.scene.mode] = cover }
++                    if covers[result.scene.mode] != cover {
++                        covers[result.scene.mode] = cover
++                        // 0.0.118：每张到手就落盘，中途退出/被取消也不丢已拉到的
++                        persist()
++                    }
 +                } else {
-+                    failureCount += 1
-+                    failed.insert(result.scene.mode)
++                    retry.append(result.scene)
 +                }
-+                if next < pending.count, !Task.isCancelled {
-+                    let scene = pending[next]
++                if next < batch.count, !Task.isCancelled {
++                    let scene = batch[next]
 +                    next += 1
 +                    group.addTask { await QishuiSceneCoverStore.fetch(scene) }
 +                }
 +            }
 +        }
-+        if failureCount == 0 {
-+            loadedAt = Date()
-+        }
-+        persist()
++        for scene in batch { running.remove(scene.mode) }
++        return retry
 +    }
 +
 +    /// 0.0.116：预取时已经拿到的第一页（取用后清掉，下次再点重新拉）
@@ -17254,8 +17385,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.117"
-+        CURRENT_PROJECT_VERSION: "117"
++        MARKETING_VERSION: "0.0.118"
++        CURRENT_PROJECT_VERSION: "118"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
