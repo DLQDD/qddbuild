@@ -5802,7 +5802,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +                out.append(ChartCoverTarget(key: item.id, source: source, rankID: info.id))
 +            case .official(let chart):
 +                out.append(ChartCoverTarget(key: item.id, source: source, rankID: chart.rankID))
-+            case .mode, .guess:
++            case .mode, .guess, .radio:
 +                break
 +            }
 +        }
