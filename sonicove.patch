@@ -14208,7 +14208,16 @@ diff --git a/Sonicove/Qishui/QishuiBridge.swift b/Sonicove/Qishui/QishuiBridge.s
 diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDiscoverView.swift
 --- a/Sonicove/Qishui/QishuiDiscoverView.swift
 +++ b/Sonicove/Qishui/QishuiDiscoverView.swift
-@@ -46,6 +46,7 @@
+@@ -15,6 +15,8 @@
+     @EnvironmentObject private var player: PlayerManager
+     @EnvironmentObject private var theme: ThemeStore
+     @ObservedObject private var account = QishuiAccountStore.shared
++    /// 0.0.115：汽水听歌模式卡片封面（= 该模式推荐流第一首歌的封面）
++    @ObservedObject private var qishuiSceneCovers = QishuiSceneCoverStore.shared
+ 
+     /// true：作为首页「推荐」板块内嵌渲染（不再自带滚动容器与导航标题）。
+     var embedded: Bool = false
+@@ -46,6 +48,7 @@
                          .padding(.horizontal, contentInset)
                          .padding(.top, 8)
                  }
@@ -14216,7 +14225,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
                  .background(GlassBackdrop())
                  .navigationTitle(sonicoveLocalized("推荐", "Recommend"))
                  .navigationBarTitleDisplayMode(.inline)
-@@ -64,9 +65,7 @@
+@@ -64,9 +67,7 @@
  
      private var content: some View {
          LazyVStack(alignment: .leading, spacing: 22) {
@@ -14227,7 +14236,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
                  platformCapsule
              }
              listeningModes
-@@ -124,14 +123,7 @@
+@@ -124,14 +125,7 @@
          }
      }
  
@@ -14243,7 +14252,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
      private var accountButton: some View {
              Button {
                  if account.isLoggedIn {
-@@ -170,10 +162,14 @@
+@@ -170,19 +164,38 @@
                          Button {
                              Task { await playScene(scene) }
                          } label: {
@@ -14251,18 +14260,50 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
 -                                Image(systemName: "waveform")
 -                                    .font(.system(size: 15, weight: .semibold))
 -                                    .foregroundStyle(Color.sonicoveAmber)
-+                            VStack(alignment: .leading, spacing: 8) {
-+                                RemoteIconView(
-+                                    url: scene.iconURL ?? QishuiGlyphs.icon(scene.title),
-+                                    systemName: "waveform",
-+                                    size: 24,
-+                                    template: true
-+                                )
-+                                .foregroundStyle(Color.sonicoveLabel.opacity(0.92))
-                                 Text(scene.title)
-                                     .font(SonicoveFont.appFont(13, .semibold))
-                                     .foregroundStyle(Color.sonicoveLabel)
-@@ -224,33 +220,24 @@
+-                                Text(scene.title)
+-                                    .font(SonicoveFont.appFont(13, .semibold))
+-                                    .foregroundStyle(Color.sonicoveLabel)
+-                                    .lineLimit(2)
+-                                    .multilineTextAlignment(.leading)
++                            // 0.0.115：封面 = 该模式推荐流第一首歌的封面；
++                            // 模式名 + 小图标跟「每日推荐」卡片一样做半透明叠在封面中心
++                            ZStack {
++                                if let cover = qishuiSceneCovers.covers[scene.mode] {
++                                    RemoteIconView(url: cover, systemName: "waveform", size: 108, template: false)
++                                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
++                                } else {
++                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
++                                        .fill(Color.sonicoveGlassFill)
++                                        .frame(width: 108, height: 108)
++                                }
++                                VStack(spacing: 4) {
++                                    RemoteIconView(
++                                        url: scene.iconURL ?? QishuiGlyphs.icon(scene.title),
++                                        systemName: "waveform",
++                                        size: 18,
++                                        template: true
++                                    )
++                                    .foregroundStyle(.white.opacity(0.62))
++                                    .shadow(color: .black.opacity(0.32), radius: 3, y: 1)
++                                    Text(scene.title)
++                                        .font(SonicoveFont.appFont(14, .heavy))
++                                        .foregroundStyle(.white.opacity(0.62))
++                                        .shadow(color: .black.opacity(0.32), radius: 3, y: 1)
++                                        .lineLimit(1)
++                                        .minimumScaleFactor(0.7)
++                                }
++                                .frame(width: 96)
++                                .allowsHitTesting(false)
+                             }
+-                            .frame(maxWidth: .infinity, alignment: .leading)
+-                            .padding(12)
+-                            .background { SonicoveGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)) }
++                            .frame(width: 108, height: 108)
++                            .frame(maxWidth: .infinity)
+                         }
+                         .buttonStyle(GlassPressButtonStyle(scale: 0.97))
+                     }
+@@ -224,33 +237,24 @@
                  refreshToken = UUID()
              }
              ForEach(Array(chartSongs.prefix(20).enumerated()), id: \.element.identityKey) { index, song in
@@ -14312,7 +14353,19 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
              }
          }
      }
-@@ -393,6 +380,9 @@
+@@ -363,6 +367,11 @@
+         } else {
+             scenes = []
+         }
++        // 0.0.115：汽水听歌模式卡片封面 = 该模式推荐流第一首歌的封面（后台预取，不阻塞页面）
++        if account.isLoggedIn {
++            let items = scenes.isEmpty ? QishuiListeningScene.preferences : scenes
++            Task { await QishuiSceneCoverStore.shared.loadIfNeeded(items) }
++        }
+     }
+ 
+     private func loadChart(_ chart: Playlist) async {
+@@ -393,6 +402,9 @@
                  return
              }
              player.play(songs: page.songs, startAt: 0)
@@ -14423,6 +14476,97 @@ diff --git a/Sonicove/Qishui/QishuiPlayback.swift b/Sonicove/Qishui/QishuiPlayba
                  }
                  return resource
              }
+diff --git a/Sonicove/Qishui/QishuiSceneCovers.swift b/Sonicove/Qishui/QishuiSceneCovers.swift
+new file mode 100644
+--- /dev/null
++++ b/Sonicove/Qishui/QishuiSceneCovers.swift
+@@ -0,0 +1,86 @@
++import Foundation
++
++/// 0.0.115：汽水「听歌模式」卡片封面 = 该模式推荐流第一首歌的封面。
++/// 每个模式第一条 Feed 请求比较重（带签名的 /luna/pc/feed/song-tab），
++/// 所以限并发 3、结果存 UserDefaults，12 小时内不重复拉。
++final class QishuiSceneCoverStore: ObservableObject {
++    static let shared = QishuiSceneCoverStore()
++
++    /// 模式 id（scene.mode）→ 该模式第一首歌的封面
++    @Published private(set) var covers: [String: URL] = [:]
++
++    private let coversKey = "sonicove.qishui.sceneCover.v1"
++    private let dateKey = "sonicove.qishui.sceneCover.at.v1"
++    private var loadedAt = Date.distantPast
++    private var failed = Set<String>()
++
++    private init() {
++        if let data = UserDefaults.standard.data(forKey: coversKey),
++           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
++            covers = decoded.compactMapValues { URL(string: $0) }
++        }
++        let stamp = UserDefaults.standard.double(forKey: dateKey)
++        if stamp > 0 {
++            loadedAt = Date(timeIntervalSince1970: stamp)
++        }
++    }
++
++    /// 为缺失（或过期）的模式拉第一首歌封面
++    @MainActor
++    func loadIfNeeded(_ scenes: [QishuiListeningScene], force: Bool = false) async {
++        guard QishuiService.isLoggedIn else { return }
++        let stale = Date().timeIntervalSince(loadedAt) > 12 * 3600
++        let pending = scenes.filter { scene in
++            guard !scene.mode.isEmpty, !failed.contains(scene.mode) else { return false }
++            return force || stale || covers[scene.mode] == nil
++        }
++        guard !pending.isEmpty else { return }
++        var failureCount = 0
++        await withTaskGroup(of: (QishuiListeningScene, URL?).self) { group in
++            var next = 0
++            let maxConcurrent = 3
++            while next < min(maxConcurrent, pending.count) {
++                let scene = pending[next]
++                next += 1
++                group.addTask { (scene, await QishuiSceneCoverStore.firstSongCover(scene)) }
++            }
++            while let result = await group.next() {
++                if Task.isCancelled { return }
++                let (scene, cover) = result
++                if let cover {
++                    if covers[scene.mode] != cover { covers[scene.mode] = cover }
++                } else {
++                    failureCount += 1
++                    failed.insert(scene.mode)
++                }
++                if next < pending.count, !Task.isCancelled {
++                    let scene = pending[next]
++                    next += 1
++                    group.addTask { (scene, await QishuiSceneCoverStore.firstSongCover(scene)) }
++                }
++            }
++        }
++        if failureCount == 0 {
++            loadedAt = Date()
++        }
++        persist()
++    }
++
++    private func persist() {
++        let map = covers.mapValues { $0.absoluteString }
++        if let data = try? JSONEncoder().encode(map) {
++            UserDefaults.standard.set(data, forKey: coversKey)
++        }
++        UserDefaults.standard.set(loadedAt.timeIntervalSince1970, forKey: dateKey)
++    }
++
++    /// 该模式推荐流第一首歌的封面
++    private static func firstSongCover(_ scene: QishuiListeningScene) async -> URL? {
++        do {
++            let page = try await QishuiService.sceneFirstPage(scene)
++            return page.songs.first?.coverURL
++        } catch {
++            return nil
++        }
++    }
++}
 diff --git a/Sonicove/Qishui/QishuiSupport.swift b/Sonicove/Qishui/QishuiSupport.swift
 --- a/Sonicove/Qishui/QishuiSupport.swift
 +++ b/Sonicove/Qishui/QishuiSupport.swift
@@ -17035,8 +17179,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.114"
-+        CURRENT_PROJECT_VERSION: "114"
++        MARKETING_VERSION: "0.0.115"
++        CURRENT_PROJECT_VERSION: "115"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
