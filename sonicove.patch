@@ -2067,7 +2067,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              completion()
          }
  
-@@ -190,83 +1051,96 @@
+@@ -190,83 +1051,108 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -2178,6 +2178,18 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 -    private func updateRoaming(songs: [Song]) {
 +            recommendItems.append(dailyItem)
 +        }
++        // 0.0.122：电台续播（紧跟每日推荐）
++        if platform != .qishui {
++            let radioItem = CPListItem(text: "电台续播", detailText: "按当前歌曲一直续播相似推荐")
++            radioItem.setImage(UIImage(systemName: "dot.radiowaves.left.and.right"))
++            radioItem.handler = { [weak self] _, completion in
++                Task { @MainActor in
++                    await self?.startRadioContinuationFromCarPlay(platform: platform)
++                }
++                completion()
++            }
++            recommendItems.append(radioItem)
++        }
 +        if platform == .netease || platform == .kugou {
 +            let roamingItem = CPListItem(text: "私人漫游", detailText: "从喜欢的歌开始漫游")
 +            roamingItem.setImage(UIImage(systemName: "shuffle"))
@@ -2226,7 +2238,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -279,40 +1153,140 @@
+@@ -279,40 +1165,140 @@
          }
          roamingTemplate.updateSections([
              CPListSection(items: [start], header: "漫游播放", sectionIndexTitle: nil),
@@ -2392,7 +2404,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -324,8 +1298,14 @@
+@@ -324,8 +1310,14 @@
          return item
      }
  
@@ -2409,7 +2421,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          item.accessoryType = .none
          setArtwork(for: item, url: CustomSongCoverStore.shared.url(for: song) ?? song.coverURL)
          item.handler = { [weak self] _, completion in
-@@ -348,6 +1328,56 @@
+@@ -348,6 +1340,56 @@
          interfaceController.pushTemplate(template, animated: true, completion: nil)
      }
  
@@ -2466,7 +2478,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func pushPlaylistDetail(_ playlist: Playlist) {
          guard let interfaceController else { return }
          let template = CPListTemplate(title: playlist.name, sections: [])
-@@ -356,85 +1386,1218 @@
+@@ -356,85 +1398,1227 @@
  
          Task { [weak self, weak template] in
              do {
@@ -3411,6 +3423,15 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        }
 +    }
 +
++
++    /// 0.0.122：CarPlay 电台续播（本地推荐引擎按当前歌不断续下一首）
++    @MainActor
++    private func startRadioContinuationFromCarPlay(platform: SearchProvider) async {
++        guard let player else { return }
++        await player.startRadioContinuation(source: platform)
++        sonicoveCarPlayLog("radio: start from carplay platform=\(platform.rawValue) active=\(player.radioFeedCanContinue) queue=\(player.queue.count)")
++        if player.currentSong != nil { showNowPlaying() }
++    }
 +
 +    /// 0.0.75：网易云「心动模式」（红心歌单最先一首作种子取相似推荐；未找到喜欢歌单就用当前歌兜底）
 +    private func startHeartbeatMode() {
@@ -5326,7 +5347,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
  }
  
  struct DiscoverView: View {
-@@ -29,6 +33,16 @@
+@@ -29,6 +33,18 @@
      @State private var navigationPath: [DiscoverRoute] = []
      @State private var legacyRoute: DiscoverRoute?
      @State private var recommendationActionLoading: String?
@@ -5336,6 +5357,8 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +    @ObservedObject private var officialIcons = OfficialHomeIcons.shared
 +    /// 0.0.113：猜你喜欢卡片封面（= 猜你喜欢歌单第一首的封面）
 +    @ObservedObject private var guessFeed = GuessFeedStore.shared
++    /// 0.0.122：电台续播卡片封面（= 引擎算出的下一首）
++    @ObservedObject private var radioFeed = RadioFeedStore.shared
 +    /// 0.0.114：官方排行榜卡片封面（= 各榜单第一首歌曲的封面）
 +    @ObservedObject private var chartCovers = ChartCoverStore.shared
 +    /// 0.0.120：封面叠字自适应颜色（按封面亮度选白字 / 深字）
@@ -5343,7 +5366,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      @State private var showHomePlatformMenu = false
      /// 汽水音乐推荐板块的强制刷新令牌（它是首页的平台之一，内嵌渲染）。
      @State private var qishuiRefreshToken = 0
-@@ -92,8 +106,8 @@
+@@ -92,8 +108,8 @@
  
      @State private var qqTopLists: [QQTopInfo] = []
      @State private var kugouTopLists: [KugouTopInfo] = []
@@ -5354,7 +5377,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      /// 排行榜展开状态：收起显示前 3，展开显示前 10
      @State private var ranksExpanded = false
      /// 歌单广场展开状态：收起显示前 6，展开显示全部
-@@ -200,7 +214,7 @@
+@@ -200,7 +216,7 @@
                                              .sectionEntrance(delay: 0.08)
                                      }
                                  case "排行榜":
@@ -5363,7 +5386,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                                  default:
                                      EmptyView()
                                  }
-@@ -217,17 +231,18 @@
+@@ -217,17 +233,19 @@
              }
              .sonicoveScrollIndicatorsHidden()
              .sonicovePullToRefresh {
@@ -5373,6 +5396,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 -            }
 -            .overlay(alignment: .topLeading) {
 +                await guessFeed.loadIfNeeded(for: source, force: true)
++                await radioFeed.loadCoverIfNeeded(for: source, force: true)
 +            }
 +            .overlay(alignment: .topTrailing) {
                  if showHomePlatformMenu {
@@ -5387,7 +5411,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                              SonicovePlatformMenu(
                                  providers: homeProviders,
                                  current: source,
-@@ -238,13 +253,24 @@
+@@ -238,13 +256,28 @@
                                  onDismiss: { closeHomePlatformMenu() }
                              )
                          }
@@ -5407,13 +5431,17 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +                guard !homeRenderingPaused else { return }
 +                await guessFeed.loadIfNeeded(for: source)
 +            }
++            .task(id: "radio-cover-\(source.rawValue)") {
++                guard !homeRenderingPaused else { return }
++                await radioFeed.loadCoverIfNeeded(for: source)
++            }
 +            .task(id: "chart-covers-\(source.rawValue)-\(topLists.count)-\(qqTopLists.count)-\(kugouTopLists.count)-\(officialRankCharts.count)") {
 +                guard !homeRenderingPaused else { return }
 +                await chartCovers.loadIfNeeded(chartCoverTargets)
              }
              .task(id: "\(source.rawValue)-\(homeRenderingPaused)-\(homeReloadToken)") {
                  guard !homeRenderingPaused else { return }
-@@ -357,6 +383,23 @@
+@@ -357,6 +390,23 @@
              }
                  .environmentObject(player)
                  .environmentObject(auth)
@@ -5437,7 +5465,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
          }
      }
  
-@@ -371,28 +414,24 @@
+@@ -371,28 +421,24 @@
      /// 顶部问候区：大标题 + 刷新按钮
      private var header: some View {
          VStack(alignment: .leading, spacing: 14) {
@@ -5475,7 +5503,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              HStack(alignment: .center) {
                  VStack(alignment: .leading, spacing: 6) {
                      VStack(alignment: .leading, spacing: 2) {
-@@ -465,13 +504,13 @@
+@@ -465,13 +511,13 @@
                  }
                  Spacer(minLength: 0)
              }
@@ -5491,7 +5519,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      private var homePlatformChip: some View {
          Button {
              SonicoveHaptics.tap()
-@@ -490,35 +529,6 @@
+@@ -490,35 +536,6 @@
          withAnimation(.easeOut(duration: 0.16)) {
              showHomePlatformMenu = false
          }
@@ -5527,7 +5555,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      /// 平台选择（网易云 / QQ音乐 / 酷狗音乐，样式与搜索页一致）
-@@ -776,38 +786,31 @@
+@@ -776,38 +793,31 @@
          .padding(7)
      }
  
@@ -5578,7 +5606,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      /// 每平台排行榜最多 10 个（收起只显示前 3，展开显示前 10）
-@@ -830,55 +833,290 @@
+@@ -830,55 +840,321 @@
          case .netease: return !topLists.isEmpty
          case .qq: return !qqTopLists.isEmpty
          case .kugou: return !kugouTopLists.isEmpty
@@ -5618,6 +5646,22 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +        }
 +        if let daily = modes.first(where: { $0.kind == .daily }) {
 +            items.append(modeItem(daily))
++        }
++        if !modes.isEmpty {
++            // 0.0.122：电台续播（紧跟每日推荐）—— 封面 = 引擎给出的下一首，点开按当前歌一直续播
++            let radioCover = radioFeed.covers[source.rawValue]
++                ?? guessFeed.covers[source.rawValue]
++                ?? dailySongs.first?.coverURL
++            items.append(OfficialBoardItem(
++                id: "radio",
++                title: "电台续播",
++                iconURL: radioCover,
++                systemIcon: "dot.radiowaves.left.and.right",
++                iconTemplate: false,
++                localImageKey: nil,
++                overlayText: "电台续播",
++                kind: .radio
++            ))
 +        }
 +        if let hot = modes.first(where: { $0.kind == .chart(.hot) }) {
 +            items.append(modeItem(hot))
@@ -5839,6 +5883,8 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +                Task { await performListeningMode(mode) }
 +            case .guess:
 +                Task { await openGuessFeed() }
++            case .radio:
++                Task { await openRadioFeed() }
 +            case .netease(let topList):
 +                openRoute(DiscoverRoute.topList(topList))
 +            case .qq(let info):
@@ -5910,10 +5956,23 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +            songs: songs
 +        ))
 +        SonicoveLogger.shared.log("猜你喜欢：平台=\(currentSource.rawValue) songs=\(songs.count)", level: .info)
++    }
++
++    /// 0.0.122：电台续播 —— 沿用正在播的当前歌（没在播就先挑一首），之后由本地推荐引擎不断续下一首
++    @MainActor
++    private func openRadioFeed() async {
++        guard listeningModeLoading == nil else { return }
++        listeningModeLoading = "radio"
++        defer { listeningModeLoading = nil }
++        let currentSource = source
++        await player.startRadioContinuation(source: currentSource)
++        guard source == currentSource else { return }
++        ToastCenter.shared.show(player.radioFeedCanContinue ? "电台续播已开始" : "电台续播暂时没有可用的歌曲")
++        SonicoveLogger.shared.log("电台续播：平台=\(currentSource.rawValue) queue=\(player.queue.count)", level: .info)
      }
  
      private func rankRailCard(name: String, coverURL: URL?, action: @escaping () -> Void) -> some View {
-@@ -929,22 +1167,9 @@
+@@ -929,22 +1205,9 @@
                      .font(SonicoveFont.appFont(13, .medium))
                      .foregroundStyle(Color.sonicoveComment)
                  Spacer(minLength: 8)
@@ -5938,7 +5997,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              }
              VStack(spacing: 0) {
                  ForEach(Array(dailySongs.enumerated()), id: \.element.identityKey) { index, song in
-@@ -967,51 +1192,11 @@
+@@ -967,51 +1230,11 @@
      }
  
      private func recommendSongRow(index: Int, song: Song) -> some View {
@@ -5993,7 +6052,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      // MARK: - 排行榜（竖排行列表）
-@@ -1995,10 +2180,148 @@
+@@ -1995,10 +2218,148 @@
          playlistsExpanded = false
      }
  
@@ -6142,7 +6201,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
          guard !homeRenderingPaused else { return }
          // 汽水音乐由内嵌的 QishuiDiscoverView 自行加载，这里只负责传递刷新信号。
          if source == .qishui {
-@@ -2213,15 +2536,18 @@
+@@ -2213,15 +2574,18 @@
              songs = (try? await QishuiService.searchSongs(keyword: keyword, limit: 30)) ?? []
          }
          guard !songs.isEmpty, platform == source else { return }
@@ -6166,7 +6225,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
          if let hot = try? await NetEaseAPI.shared.search(keyword: "热门歌曲", limit: 30), !hot.isEmpty {
              return hot
          }
-@@ -2233,7 +2559,8 @@
+@@ -2233,7 +2597,8 @@
          snapshot.savedAt = Date()
          switch source {
          case .qq:
@@ -6176,7 +6235,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              async let b: [QQTopInfo] = (try? await QQMusicAPI.shared.topLists()) ?? []
              async let c: [Album] = (try? await QQMusicAPI.shared.newAlbums(limit: 18)) ?? []
              async let d: [Artist] = (try? await QQMusicAPI.shared.topArtists(limit: 18)) ?? []
-@@ -2257,8 +2584,8 @@
+@@ -2257,8 +2622,8 @@
              snapshot.topArtists = artists
              snapshot.personalized = playlists
          case .kugou:
@@ -6187,7 +6246,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              async let albums: [Album] = (try? await KugouMusicAPI.shared.newAlbums(limit: 18)) ?? []
              async let artists: [Artist] = (try? await KugouMusicAPI.shared.topArtists(limit: 18)) ?? []
              async let playlists: [Playlist] = (try? await KugouMusicAPI.shared.recommendPlaylists(limit: 18)) ?? []
-@@ -2274,15 +2601,13 @@
+@@ -2274,15 +2639,13 @@
          case .kuwo, .migu:
              // 酷我 / 咪咕 没有聚合首页接口：用热门歌曲 + 热门歌单把首页填满。
              if source == .kuwo {
@@ -6205,7 +6264,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  async let lists: [Playlist] = (try? await AdditionalCatalogSearchAPI.searchMiguPlaylists(
                      keyword: sonicoveLocalized("热门", "Hot"), limit: 18)) ?? []
                  snapshot.dailySongs = await daily
-@@ -2290,13 +2615,6 @@
+@@ -2290,13 +2653,6 @@
              }
          }
          return snapshot
@@ -6219,7 +6278,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      @MainActor
-@@ -2357,7 +2675,8 @@
+@@ -2357,7 +2713,8 @@
                      title: name,
                      subtitle: "QQ音乐",
                      countText: "\(tracks.count) 首",
@@ -6229,7 +6288,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2377,14 +2696,14 @@
+@@ -2377,14 +2734,14 @@
      }
  
      @MainActor
@@ -6246,7 +6305,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2471,6 +2790,7 @@
+@@ -2471,6 +2828,7 @@
                      }
                      .sonicoveScrollContentBackgroundHidden()
                      .listStyle(.plain)
@@ -6254,7 +6313,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  }
              }
              }
-@@ -2618,27 +2938,13 @@
+@@ -2618,27 +2976,13 @@
          defer { isRefreshing = false }
  
          do {
@@ -6286,7 +6345,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              }
              guard !refreshed.isEmpty else { throw SonicoveDailyRecommendError.empty }
              displayedSongs = refreshed
-@@ -2704,7 +3010,8 @@
+@@ -2704,7 +3048,8 @@
                      title: sonicoveChartName(topList.name),
                      subtitle: "网易云音乐",
                      countText: "\(tracks.count) 首 · \(sonicoveChartSubtitle(topList.updateFrequency))",
@@ -6296,7 +6355,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2750,14 +3057,14 @@
+@@ -2750,14 +3095,14 @@
      }
  
      @MainActor
@@ -6313,7 +6372,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2824,7 +3131,8 @@
+@@ -2824,7 +3169,8 @@
                      title: topList.name,
                      subtitle: "酷狗音乐",
                      countText: "\(tracks.count) 首",
@@ -6323,7 +6382,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2873,14 +3181,14 @@
+@@ -2873,14 +3219,14 @@
      }
  
      @MainActor
@@ -6340,7 +6399,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2888,7 +3196,7 @@
+@@ -2888,7 +3234,7 @@
              errorMessage = nil
          }
          do {
@@ -6349,7 +6408,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              if !songs.isEmpty {
                  tracks = songs
                  cache.save(songs, for: cacheKey)
-@@ -3218,3 +3526,114 @@
+@@ -3218,3 +3564,115 @@
          return output
      }
  }
@@ -6448,6 +6507,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +    enum Kind {
 +        case mode(PlatformListeningMode)
 +        case guess
++        case radio
 +        case netease(TopList)
 +        case qq(QQTopInfo)
 +        case kugou(KugouTopInfo)
@@ -6951,7 +7011,7 @@ diff --git a/Sonicove/GuessRecommendation.swift b/Sonicove/GuessRecommendation.s
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/GuessRecommendation.swift
-@@ -0,0 +1,429 @@
+@@ -0,0 +1,431 @@
 +import Foundation
 +
 +/// 0.0.112：本地「猜你喜欢」推荐引擎（网易云 / QQ / 酷狗 / 酷我 / 咪咕 5 个平台共用）。
@@ -7361,7 +7421,9 @@ new file mode 100644
 +    @MainActor
 +    private func fetch(for source: SearchProvider) async -> [Song] {
 +        guard source != .qishui else { return [] }
-+        let songs = await PlatformGuessFeed.songs(for: source)
++        // 0.0.122：猜你喜欢改为 RecommendEngine（本地引擎 + 当前平台曲库 + 播放记录/红心/不感兴趣），
++        // 每次点开重算（list 模式）；不足 200 用当前平台曲库 / 官方榜单补齐
++        let songs = await RecommendFeed.recommendList(for: source)
 +        store(songs, for: source)
 +        return songs
 +    }
@@ -10635,7 +10697,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
  import MediaPlayer
  import SwiftUI
  import UIKit
-@@ -73,8 +74,17 @@
+@@ -73,8 +74,18 @@
  }
  
  final class PlayerManager: NSObject, ObservableObject {
@@ -10649,12 +10711,13 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +            guard oldValue != currentIndex else { return }
 +            recordQishuiPlayedSwitched(from: oldValue)
 +            ensureQishuiFeedAhead()
++            ensureRadioFeedAhead()
 +        }
 +    }
      @Published var isPlaying = false
      @Published var isBuffering = false
      @Published var loadFailed = false
-@@ -91,6 +101,7 @@
+@@ -91,6 +102,7 @@
          didSet {
              guard oldValue != playMode else { return }
              defaults.set(playMode.rawValue, forKey: playModeKey)
@@ -10662,7 +10725,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          }
      }
      @Published var rate: Double = 1.0
-@@ -102,6 +113,8 @@
+@@ -102,6 +114,8 @@
      @Published private(set) var listeningDuration: TimeInterval = 0
      /// 每次用户主动拖动进度或点击歌词都会递增，歌词视图据此立即重新定位。
      @Published private(set) var seekRevision = 0
@@ -10671,7 +10734,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      /// 歌词统一使用的播放游标，和播放器时间观察器使用同一个时间源。
      /// 高频游标不再触发整个播放器模型发布，由 PlaybackClock 驱动进度条与歌词局部刷新。
      private(set) var lyricProgress: Double = 0
-@@ -145,29 +158,58 @@
+@@ -145,29 +159,58 @@
      private var lastNowPlayingArtworkKey: String?
      private var nowPlayingSongKey: String?
      private var nowPlayingInfo: [String: Any] = [:]
@@ -10745,7 +10808,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
  
      private let historyKey = "sonicove.history"
      private let countsKey = "sonicove.playcounts"
-@@ -176,17 +218,12 @@
+@@ -176,17 +219,12 @@
      private let nowPlayingEnabledKey = "sonicove.nowPlaying.enabled.v1"
      private let playModeKey = "sonicove.player.playMode"
      private let autoSkipOnFailureKey = "sonicove.playback.autoSkipOnFailure"
@@ -10763,7 +10826,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
  
      static var storedListeningDuration: TimeInterval {
          max(0, UserDefaults.standard.double(forKey: listeningDurationKey))
-@@ -254,11 +291,47 @@
+@@ -254,11 +292,47 @@
          }
      }
  
@@ -10811,7 +10874,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if let raw = defaults.string(forKey: playModeKey),
             let saved = PlayMode(rawValue: raw) {
              playMode = saved
-@@ -268,6 +341,7 @@
+@@ -268,6 +342,7 @@
          listeningDuration = Self.storedListeningDuration
          lastListeningPublishUptime = ProcessInfo.processInfo.systemUptime
          restorePersistedPlaybackState()
@@ -10819,7 +10882,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          equalizerSettingsObserver = NotificationCenter.default.addObserver(
              forName: SonicoveEqualizer.settingsDidChange,
              object: SonicoveEqualizer.shared,
-@@ -282,6 +356,7 @@
+@@ -282,6 +357,7 @@
          ) { [weak self] _ in
              self?.updateNowPlaying()
          }
@@ -10827,7 +10890,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      deinit {
-@@ -313,6 +388,18 @@
+@@ -313,6 +389,24 @@
      func play(songs: [Song], startAt index: Int = 0) {
          guard !songs.isEmpty else { return }
          guard ensurePlaybackAllowed() else { return }
@@ -10843,10 +10906,16 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +                endQishuiFeed()
 +            }
 +        }
++        // 0.0.122：换了播放上下文就结束电台续播（同队列点歌保留）
++        if radioFeedSource != nil {
++            let sameQueue = songs.count == queue.count
++                && zip(songs, queue).allSatisfy { $0.identityKey == $1.identityKey }
++            if !sameQueue { endRadioFeed() }
++        }
          queue = songs
          buildPlayOrder()
          jumpToOrderPosition(min(max(index, 0), songs.count - 1))
-@@ -327,6 +414,132 @@
+@@ -327,6 +421,226 @@
          queue.append(contentsOf: additions)
          buildPlayOrder()
          savePersistedPlaybackState()
@@ -10882,6 +10951,100 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +        qishuiFeedTask?.cancel()
 +        qishuiFeedTask = nil
 +    }
++
++    // MARK: - 电台续播（0.0.122：本地推荐引擎按当前歌不断续下一首）
++
++    private var radioFeedSource: SearchProvider?
++    private var radioFeedTask: Task<Void, Never>?
++    private let radioFeedAheadMinimum = 6
++
++    /// 播放队列底部「继续加载更多」是否可用（电台续播进行中）
++    var radioFeedCanContinue: Bool { radioFeedSource != nil }
++
++    func beginRadioFeed(_ source: SearchProvider) {
++        radioFeedSource = source
++        ensureRadioFeedAhead()
++    }
++
++    func endRadioFeed() {
++        if radioFeedSource != nil { sonicoveCarPlayLog("radio feed: end") }
++        radioFeedSource = nil
++        radioFeedTask?.cancel()
++        radioFeedTask = nil
++    }
++
++    private func ensureRadioFeedAhead() {
++        guard radioFeedSource != nil, radioFeedTask == nil else { return }
++        guard upcomingQueue.count < radioFeedAheadMinimum else { return }
++        radioFeedTask = Task { @MainActor [weak self] in
++            guard let self else { return }
++            var total = 0
++            while !Task.isCancelled, self.upcomingQueue.count < 12, total < 24 {
++                let added = await self.loadMoreRadioFeed()
++                if added == 0 { break }
++                total += added
++            }
++            sonicoveCarPlayLog("radio feed: auto done added=\(total) upcoming=\(self.upcomingQueue.count) queue=\(self.queue.count)")
++            self.radioFeedTask = nil
++        }
++    }
++
++    /// 电台续播：按待播最后一首（或当前歌）用引擎取下一首追加进队列
++    @discardableResult
++    @MainActor
++    func loadMoreRadioFeed() async -> Int {
++        guard let source = radioFeedSource else { return 0 }
++        let seedSong = upcomingQueue.last?.song ?? currentSong
++        guard let seedSong else { return 0 }
++        guard let next = await RecommendFeed.nextInRadio(for: source, currentSong: seedSong) else { return 0 }
++        let before = queue.count
++        append(songs: [next])
++        RecommendHistoryStore.shared.appendRadioHistory(next.identityKey)
++        sonicoveCarPlayLog("radio feed: next seed='\(seedSong.name)' -> '\(next.name)' queue=\(queue.count)")
++        return queue.count > before ? 1 : 0
++    }
++
++    /// 开始电台续播：沿用正在播的当前歌（不重播），后续由引擎源源不断补歌；没有在播歌就先挑一首播起来。
++    @MainActor
++    func startRadioContinuation(source: SearchProvider) async {
++        guard ensurePlaybackAllowed() else { return }
++        let library = await RecommendLibraryStore.shared.songs(for: source)
++        guard !library.isEmpty else {
++            ToastCenter.shared.show("电台续播暂时没有可用的歌曲")
++            return
++        }
++        endQishuiFeed()
++        endRadioFeed()
++        RecommendHistoryStore.shared.resetRadioHistory()
++        let playing = currentSong
++        if let current = playing, current.source == source.songSource, player != nil {
++            // 不重载当前歌：队列只留当前这一首，之后由电台续播往后补
++            currentIndex = 0
++            queue = [current]
++            playOrder = [0]
++            orderPosition = 0
++            if !isPlaying { playCurrentIfNeeded() }
++            savePersistedPlaybackState()
++        } else {
++            let seed = playing?.source == source.songSource ? playing : nil
++            var first: Song?
++            if let seed {
++                first = await RecommendFeed.nextInRadio(for: source, currentSong: seed)
++            }
++            if first == nil {
++                first = await RecommendFeed.recommendList(for: source, count: 1).first ?? library.first
++            }
++            guard let firstSong = first else {
++                ToastCenter.shared.show("电台续播暂时没有可用的歌曲")
++                return
++            }
++            play(songs: [firstSong], startAt: 0)
++        }
++        radioFeedSource = source
++        ensureRadioFeedAhead()
++        sonicoveCarPlayLog("radio feed: start source=\(source.rawValue) queue=\(queue.count)")
++    }
++
 +
 +    /// 记录一首歌已听到的位置（played_media）；下一首续页时官方接口靠它避开听过的歌
 +    private func recordQishuiPlayedSong(_ song: Song?, position: TimeInterval) {
@@ -10979,10 +11142,24 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      func playSong(_ song: Song, in context: [Song]) {
-@@ -388,6 +601,18 @@
+@@ -377,15 +691,30 @@
+             player.pause()
+             flushListeningDuration()
+             resetListeningProgress()
++            // 0.0.122：暂停离开也收尾一条播放记录
++            RecommendHistoryStore.shared.finish()
+             stopAudioSessionWatchdog()
+         } else {
+             clearAudioRecoveryIntent()
++            if let song = currentSong { RecommendHistoryStore.shared.begin(song: song) }
+             player.playImmediately(atRate: Float(rate))
+             isPlaying = true
+             startAudioSessionWatchdogIfNeeded()
+         }
+         savePersistedPlaybackState()
          updateNowPlaying()
-     }
- 
++    }
++
 +    /// 0.0.73：确保当前歌已加载并开始播放。刚启动只恢复了队列状态、AVPlayer 还没建（或没有 currentItem）
 +    /// → 直接 loadCurrent（续上次进度）；已加载但没在播 → 继续播；正在播 → 不动。
 +    /// 用在：CarPlay 首页「正在播放」行点击、连接车机自动全屏播放。
@@ -10993,12 +11170,10 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +        } else if player?.timeControlStatus != .playing {
 +            togglePlayPause()
 +        }
-+    }
-+
+     }
+ 
      func next(manual: Bool = true) {
-         guard ensurePlaybackAllowed() else { return }
-         guard !queue.isEmpty else { return }
-@@ -406,7 +631,6 @@
+@@ -406,7 +735,6 @@
          } else {
              currentIndex = (currentIndex - 1 + queue.count) % queue.count
          }
@@ -11006,7 +11181,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          loadCurrent()
      }
  
-@@ -570,7 +794,6 @@
+@@ -570,7 +898,6 @@
      func retryCurrent() {
          guard ensurePlaybackAllowed() else { return }
          loadFailed = false
@@ -11014,15 +11189,16 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          loadCurrent()
      }
  
-@@ -594,6 +817,7 @@
+@@ -594,6 +921,8 @@
      /// 清空队列，仅保留当前歌曲
      func clearQueue() {
          guard !queue.isEmpty else { return }
 +        endQishuiFeed()
++        endRadioFeed()
          if let current = currentSong {
              queue = [current]
              currentIndex = 0
-@@ -649,9 +873,15 @@
+@@ -649,9 +978,15 @@
      private func buildPlayOrder(avoiding removedID: Int? = nil) {
          switch playMode {
          case .shuffle:
@@ -11041,7 +11217,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              orderPosition = 0
          default:
              playOrder = Array(queue.indices)
-@@ -660,7 +890,6 @@
+@@ -660,7 +995,6 @@
      }
  
      private func advance() {
@@ -11049,7 +11225,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          switch playMode {
          case .shuffle:
              guard !playOrder.isEmpty else { return }
-@@ -673,12 +902,14 @@
+@@ -673,12 +1007,14 @@
      }
  
      private func jumpToOrderPosition(_ index: Int) {
@@ -11066,7 +11242,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              }
          } else {
              orderPosition = index
-@@ -696,7 +927,7 @@
+@@ -696,7 +1032,7 @@
          updateNowPlaying()
      }
  
@@ -11075,7 +11251,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          guard ensurePlaybackAllowed() else { return }
          guard let song = currentSong else { return }
          audioRecoveryWorkItem?.cancel()
-@@ -705,12 +936,6 @@
+@@ -705,12 +1041,6 @@
          clearAudioRecoveryIntent()
          loadGeneration += 1
          let generation = loadGeneration
@@ -11088,7 +11264,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          finalizedFailureSongKey = nil
          failureAutoSkipWorkItem?.cancel()
          failureAutoSkipWorkItem = nil
-@@ -718,7 +943,6 @@
+@@ -718,7 +1048,6 @@
          playbackStallWorkItem = nil
          thirdPartyPrefetchTask?.cancel()
          thirdPartyPrefetchTask = nil
@@ -11096,7 +11272,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          flushListeningDuration()
          resetListeningProgress()
          let initialProgress = max(0, min(resumeAt ?? 0, max(song.duration, 0)))
-@@ -726,127 +950,234 @@
+@@ -726,127 +1055,234 @@
          player?.pause()
          player?.replaceCurrentItem(with: nil)
          player = nil
@@ -11420,7 +11596,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      /// 当前歌曲已经通过第三方音源播放，或当前歌曲属于会员歌曲时，提前解析下一首。
-@@ -854,7 +1185,7 @@
+@@ -854,7 +1290,7 @@
      private func prefetchNextThirdPartyIfNeeded(currentWasThirdParty: Bool, song: Song? = nil) {
          guard externalSourcesEnabled,
                playMode != .repeatOne,
@@ -11429,7 +11605,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                let nextSong = nextSongForPrefetch else { return }
  
          thirdPartyPrefetchTask?.cancel()
-@@ -863,6 +1194,67 @@
+@@ -863,6 +1299,67 @@
              guard let self else { return }
              _ = await self.resolveThirdParty(song: nextSong, quality: quality, strict: false)
          }
@@ -11497,7 +11673,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private var nextSongForPrefetch: Song? {
-@@ -877,38 +1269,128 @@
+@@ -877,38 +1374,128 @@
          return queue[nextIndex]
      }
  
@@ -11658,7 +11834,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      /// QQ 歌曲兜底：官方失败后只走 QQ 第三方接口，不跨平台匹配同名歌曲。
-@@ -918,7 +1400,8 @@
+@@ -918,7 +1505,8 @@
          thirdPartyQuality: ThirdPartyAudioQuality = .current,
          enableUnblock: Bool,
          strict: Bool = false,
@@ -11668,7 +11844,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      ) async -> (String?, UnblockService.Resolved?) {
          guard enableUnblock else {
              return (nil, nil)
-@@ -933,52 +1416,11 @@
+@@ -933,52 +1521,11 @@
              qqMediaMid: song.qqMediaMid,
              quality: thirdPartyQuality,
              strict: strict,
@@ -11724,7 +11900,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      /// 不再按歌手硬拦截跨平台兜底，避免 QQ 官方失败后把可播的网易云链路一并阻断。
-@@ -1013,211 +1455,18 @@
+@@ -1013,211 +1560,20 @@
          return nil
      }
  
@@ -11934,6 +12110,8 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 -                attemptedQQOfficialBRsBySong[songKey, default: []].formUnion(attemptedQQOfficialBRs)
 -            }
 -        }
++        // 0.0.122：开始一次播放会话（切歌时自动收尾上一首的记录）
++        RecommendHistoryStore.shared.begin(song: loadedSong)
 +        activeQualityLabel = qualityLabel ?? ""
 +        prefetchQishuiUpcomingIfNeeded()
 +        prefetchQishuiFallbackIfNeeded()
@@ -11941,7 +12119,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          prepareForSystemPlayback()
          configureAudioSession()
          UIApplication.shared.beginReceivingRemoteControlEvents()
-@@ -1253,6 +1502,17 @@
+@@ -1253,6 +1609,17 @@
                  "AVURLAssetHTTPHeaderFieldsKey": playbackHeaders
              ])
              item = AVPlayerItem(asset: asset)
@@ -11959,7 +12137,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          } else {
              item = AVPlayerItem(url: url)
          }
-@@ -1272,11 +1532,7 @@
+@@ -1272,11 +1639,7 @@
                        self.currentSong?.identityKey == loadedSong.identityKey else { return }
                  if item.status == .readyToPlay { return }
                  guard item.status == .failed else { return }
@@ -11972,7 +12150,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              }
          }
          timeControlStatusObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-@@ -1312,11 +1568,7 @@
+@@ -1312,11 +1675,7 @@
                                self.currentSong?.identityKey == loadedSong.identityKey,
                                player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
                                !self.playbackConfirmed else { return }
@@ -11985,7 +12163,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                              song: loadedSong,
                              reason: "播放地址长时间未响应"
                          )
-@@ -1339,6 +1591,9 @@
+@@ -1339,6 +1698,9 @@
                            item.status == .readyToPlay,
                            !self.playbackConfirmed else { return }
                      self.playbackConfirmed = true
@@ -11995,7 +12173,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                      self.showPendingThirdPartyVIPNoticeIfNeeded()
                  }
                  self.playbackConfirmationWorkItem = confirmation
-@@ -1366,6 +1621,21 @@
+@@ -1366,6 +1728,21 @@
              if time.seconds.isFinite {
                  self.recordListeningProgress(at: time.seconds, player: player)
                  self.lyricProgress = time.seconds
@@ -12017,7 +12195,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                  if abs(time.seconds - self.lastPublishedProgress) >= 0.18 {
                      self.lastPublishedProgress = time.seconds
                      self.progress = time.seconds
-@@ -1382,6 +1652,11 @@
+@@ -1382,6 +1759,11 @@
                     uptime - self.lastNowPlayingRefreshUptime >= 0.6 {
                      self.lastNowPlayingRefreshUptime = uptime
                      self.refreshNowPlayingOwnership()
@@ -12029,7 +12207,18 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                  }
              }
              if let itemDuration = player.currentItem?.duration, itemDuration.isNumeric {
-@@ -1413,11 +1688,7 @@
+@@ -1397,7 +1779,10 @@
+         }
+         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+             guard let self else { return }
++            // 0.0.122：自然播完 → 记一条完播
++            RecommendHistoryStore.shared.finishCompleted()
+             if self.playMode == .repeatOne {
++                RecommendHistoryStore.shared.begin(song: loadedSong)
+                 self.restartCurrent()
+             } else if self.playMode == .sequential,
+                       self.currentIndex >= self.queue.count - 1 {
+@@ -1413,11 +1798,7 @@
              guard let self,
                    self.player?.currentItem === item,
                    self.currentSong?.identityKey == loadedSong.identityKey else { return }
@@ -12042,7 +12231,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          }
          updateNowPlaying()
      }
-@@ -1443,13 +1714,6 @@
+@@ -1443,13 +1824,6 @@
                finalizedFailureSongKey != failedSong.identityKey else {
              loadFailed = true
              isBuffering = false
@@ -12056,7 +12245,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              isPlaying = false
              stopAudioSessionWatchdog()
              return
-@@ -1472,8 +1736,11 @@
+@@ -1472,8 +1846,11 @@
                  "Playback failed: \(playbackFailureMessage(for: failedSong, reason: reason, english: true))"
              )
          }
@@ -12070,7 +12259,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          }
          guard shouldAutoSkip, queue.count > 1 else { return }
          let failedSongKey = failedSong.identityKey
-@@ -1491,66 +1758,6 @@
+@@ -1491,66 +1868,6 @@
          failureAutoSkipWorkItem?.cancel()
          failureAutoSkipWorkItem = workItem
          DispatchQueue.main.async(execute: workItem)
@@ -12137,7 +12326,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func matchingSong(_ sourceSong: Song, on source: SongSource) async -> Song? {
-@@ -1626,12 +1833,6 @@
+@@ -1626,12 +1943,6 @@
          case .migu: return "咪咕音乐"
          case .qishui: return "汽水音乐"
          }
@@ -12150,7 +12339,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func playbackFailureMessage(for song: Song, reason: String, english: Bool = false) -> String {
-@@ -1698,8 +1899,10 @@
+@@ -1698,8 +2009,10 @@
          song: Song,
          quality: ThirdPartyAudioQuality,
          strict: Bool,
@@ -12162,7 +12351,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          switch song.source {
          case .netease:
              return await UnblockService.resolve(
-@@ -1709,7 +1912,9 @@
+@@ -1709,7 +2022,9 @@
                  songSource: .netease,
                  quality: quality,
                  strict: strict,
@@ -12173,7 +12362,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .qq:
              return await qqFallback(
-@@ -1718,7 +1923,8 @@
+@@ -1718,7 +2033,8 @@
                  thirdPartyQuality: quality,
                  enableUnblock: true,
                  strict: strict,
@@ -12183,7 +12372,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              ).1
          case .kugou:
              let kugouID = song.kugouHash ?? song.kugouAlbumAudioId
-@@ -1730,7 +1936,9 @@
+@@ -1730,7 +2046,9 @@
                  songSource: .kugou,
                  kugouID: kugouID,
                  quality: quality,
@@ -12194,7 +12383,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .kuwo, .migu, .qishui:
              return await UnblockService.resolve(
-@@ -1740,8 +1948,278 @@
+@@ -1740,8 +2058,278 @@
                  songSource: song.source,
                  quality: quality,
                  strict: strict,
@@ -12474,7 +12663,16 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          }
      }
  
-@@ -1904,6 +2382,11 @@
+@@ -1812,6 +2400,8 @@
+         guard delta > 0, delta <= 1.0 else { return }
+ 
+         pendingListeningDuration += delta
++        // 0.0.122：推荐引擎的播放记录按同一份「实际在播时长」累计
++        RecommendHistoryStore.shared.addPlayed(delta)
+         let uptime = ProcessInfo.processInfo.systemUptime
+         if uptime - lastListeningPublishUptime >= 15 {
+             flushListeningDuration()
+@@ -1904,6 +2494,11 @@
              pendingThirdPartyVIPNotice = nil
              return
          }
@@ -12486,7 +12684,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          guard defaults.object(forKey: thirdPartyVIPNoticeKey) as? Bool ?? true else {
              pendingThirdPartyVIPNotice = nil
              return
-@@ -1912,6 +2395,20 @@
+@@ -1912,6 +2507,20 @@
              ToastCenter.shared.show(notice.message)
          }
          pendingThirdPartyVIPNotice = nil
@@ -12507,7 +12705,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func hasMembership(for source: SongSource) -> Bool {
-@@ -2025,6 +2522,8 @@
+@@ -2025,6 +2634,8 @@
          if isPlaying || player?.timeControlStatus == .playing {
              rememberAudioPlaybackIntent()
          }
@@ -12516,7 +12714,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if shouldResumeAfterAudioLoss || isPlaying || player?.timeControlStatus == .playing {
              scheduleAudioRecovery(reason: "音频路由变化", delay: 0.12)
          }
-@@ -2084,6 +2583,24 @@
+@@ -2084,6 +2695,24 @@
              name: UIApplication.didBecomeActiveNotification,
              object: nil
          )
@@ -12541,7 +12739,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      @objc private func handleInterruption(_ notification: Notification) {
-@@ -2109,22 +2626,37 @@
+@@ -2109,22 +2738,37 @@
              interruptionResumeWorkItem?.cancel()
              interruptionResumeWorkItem = nil
              interruptionInProgress = true
@@ -12592,7 +12790,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          @unknown default:
              break
          }
-@@ -2180,6 +2712,8 @@
+@@ -2180,6 +2824,8 @@
          }
          guard isPlaying || player?.timeControlStatus == .playing else { return }
          rememberAudioPlaybackIntent()
@@ -12601,7 +12799,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      @objc private func handleApplicationDidBecomeActive(_ notification: Notification) {
-@@ -2191,6 +2725,9 @@
+@@ -2191,6 +2837,9 @@
          }
          guard currentSong != nil else { return }
          sessionConfigured = false
@@ -12611,7 +12809,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if shouldResumeAfterAudioLoss || isPlaying || player?.timeControlStatus == .playing {
              scheduleAudioRecovery(reason: "应用重新激活", delay: 0.12)
          }
-@@ -2300,6 +2837,10 @@
+@@ -2300,6 +2949,10 @@
          let session = AVAudioSession.sharedInstance()
          if !mixesWithOthers,
             session.isOtherAudioPlaying || session.secondaryAudioShouldBeSilencedHint {
@@ -12622,7 +12820,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              scheduleAudioRecovery(
                  reason: reason,
                  delay: min(0.8, 0.18 + Double(attempt) * 0.08),
-@@ -2310,6 +2851,10 @@
+@@ -2310,6 +2963,10 @@
  
          sessionConfigured = false
          guard Self.applyAudioMixPreference(mixesWithOthers) else {
@@ -12633,7 +12831,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              scheduleAudioRecovery(reason: reason, delay: 0.35, attempt: attempt + 1)
              return
          }
-@@ -2336,6 +2881,24 @@
+@@ -2336,6 +2993,24 @@
          wasPlayingBeforeInterruption = false
          startAudioSessionWatchdogIfNeeded()
          refreshNowPlayingOwnership()
@@ -12658,7 +12856,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      // MARK: - 播放历史与统计
-@@ -2423,11 +2986,16 @@
+@@ -2423,11 +3098,16 @@
              return
          }
          guard let song = currentSong else { return }
@@ -12678,7 +12876,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              MPMediaItemPropertyPlaybackDuration: max(duration, song.duration),
              MPNowPlayingInfoPropertyElapsedPlaybackTime: progress,
              MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? rate : 0.0,
-@@ -2473,6 +3041,61 @@
+@@ -2473,6 +3153,61 @@
          publishNowPlayingInfo()
      }
  
@@ -12740,7 +12938,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      /// 混音播放时只更新锁屏所需的轻量字段，避免重复下载或解码封面。
      /// 系统的 Now Playing 信息是全局单例，其他音乐 App 播放后需要重新声明当前内容。
      private func refreshNowPlayingOwnership() {
-@@ -2484,6 +3107,10 @@
+@@ -2484,6 +3219,10 @@
          nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
          nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? rate : 0.0
          nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = max(duration, song.duration)
@@ -12751,7 +12949,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? song.coverURL,
             let cached = Self.nowPlayingArtworkCache.object(forKey: artworkURL as NSURL) {
              nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
-@@ -2495,6 +3122,24 @@
+@@ -2495,6 +3234,24 @@
          guard nowPlayingEnabled, !nowPlayingInfo.isEmpty else { return }
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
          MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
@@ -12776,7 +12974,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func clearNowPlayingInfo() {
-@@ -2503,6 +3148,7 @@
+@@ -2503,6 +3260,7 @@
          nowPlayingInfo = [:]
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
          MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -12784,7 +12982,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func setupRemoteCommands() {
-@@ -2556,6 +3202,50 @@
+@@ -2556,6 +3314,50 @@
              self?.performOnMain { [weak self] in self?.seek(to: event.positionTime) }
              return .success
          }
@@ -14980,6 +15178,1137 @@ diff --git a/Sonicove/Qishui/QishuiSupport.swift b/Sonicove/Qishui/QishuiSupport
      }
  }
  
+diff --git a/Sonicove/RecommendEngine.swift b/Sonicove/RecommendEngine.swift
+new file mode 100644
+--- /dev/null
++++ b/Sonicove/RecommendEngine.swift
+@@ -0,0 +1,754 @@
++import Foundation
++
++/// 0.0.122：本地推荐引擎（按《推荐歌曲算法模块-详细说明》实现，含评审修正）。
++/// 纯本地、不联网：输入当前平台曲库 + 播放记录 + 喜欢 / 不感兴趣，输出排好序的推荐。
++/// 三种用法：list（猜你喜欢，每次重算带随机）、daily（同一天固定）、radio（电台续播 nextInRadio）。
++enum RecommendEngine {
++    enum Mode { case list, daily, radio }
++
++    struct Inputs {
++        var records: [RecommendPlayRecord] = []
++        var likedSongs: [Song] = []
++        var dislikedSongIds: Set<String> = []
++        var dislikedTracks: Set<String> = []
++        var legacyHistory: [Song] = []
++    }
++
++    struct Result {
++        let song: Song
++        let score: Double
++        let reasons: [String]
++        let source: String
++        let isNew: Bool
++    }
++
++    // MARK: - 参数（文档 §7 参数表）
++
++    static let minPlayMs: Double = 3000
++    private static let wSim = 0.40
++    private static let wTaste = 0.30
++    private static let wFresh = 0.15
++    private static let wPop = 0.10
++    private static let wNoise = 0.05
++    private static let wExploreBonus = 0.05
++    private static let simArtist = 0.35
++    private static let simAlbum = 0.25
++    private static let simKw = 0.10
++    private static let simDur = 0.05
++    private static let simCooc = 0.05
++    private static let halflifeDays = 14.0
++    private static let seedsSize = 5
++    private static let exploreRatio = 0.15
++    private static let everyN = 5
++    private static let recallFactor = 4
++    private static let recallCap = 300
++    private static let perSourceCap = 80
++    private static let coocWindow = 3
++    private static let radioTop3Random = 0.70
++    private static let radioExcludeRecent = 10
++    private static let maxPerArtistSmall = 2
++    private static let maxPerArtistLarge = 3
++    private static let msPerDay: Double = 86_400_000
++
++    // MARK: - 哈希 / 文本工具
++
++    static func hash32(_ str: String) -> UInt32 {
++        var h: UInt32 = 0x811c9dc5
++        for unit in str.utf16 {
++            h ^= UInt32(unit)
++            h = h &* 0x01000193
++        }
++        return h
++    }
++
++    static func hash01(_ str: String) -> Double {
++        Double(hash32(str)) / 4_294_967_296.0
++    }
++
++    static func clamp(_ x: Double, _ lo: Double = 0, _ hi: Double = 1) -> Double {
++        x < lo ? lo : (x > hi ? hi : x)
++    }
++
++    private static let bracketRegex = try? NSRegularExpression(pattern: "[（(【\\[].*?[）)】\\]]", options: [])
++    private static let artistSplitRegex = try? NSRegularExpression(pattern: "(?i)[/、,&·]|\\bfeat\\.?|\\bft\\.?|\\sx\\s", options: [])
++
++    static func normText(_ value: String?) -> String {
++        guard let value, !value.isEmpty else { return "" }
++        var s = value
++        if let regex = bracketRegex {
++            s = regex.stringByReplacingMatches(in: s, options: [], range: NSRange(s.startIndex..., in: s), withTemplate: "")
++        }
++        return s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
++    }
++
++    static func splitArtists(_ value: String) -> [String] {
++        let raw = value.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !raw.isEmpty else { return [] }
++        var replaced = raw
++        if let regex = artistSplitRegex {
++            replaced = regex.stringByReplacingMatches(in: replaced, options: [], range: NSRange(replaced.startIndex..., in: replaced), withTemplate: "\u{1F}")
++        }
++        if !replaced.contains("\u{1F}") {
++            return [replaced].filter { !$0.isEmpty }
++        }
++        return replaced.split(separator: "\u{1F}")
++            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
++            .filter { !$0.isEmpty }
++    }
++
++    private static func compactAlnum(_ value: String) -> String {
++        var out = ""
++        for scalar in normText(value).unicodeScalars where CharacterSet.alphanumerics.contains(scalar) {
++            out.unicodeScalars.append(scalar)
++        }
++        return out
++    }
++
++    /// 跨平台同一首歌的归一化 key（歌名 + 首位歌手，去掉括号/标点/空格）
++    static func normalizedTrackKey(name: String, artists: String) -> String {
++        let title = compactAlnum(name)
++        let firstArtist = splitArtists(artists).first ?? ""
++        return title + "|" + compactAlnum(firstArtist)
++    }
++
++    static func keywords(_ value: String) -> Set<String> {
++        var out = Set<String>()
++        var han: [Character] = []
++        var latin = ""
++        func flushHan() {
++            if han.count >= 2 {
++                for i in 0..<(han.count - 1) { out.insert(String(han[i...i + 1])) }
++            }
++            han.removeAll(keepingCapacity: true)
++        }
++        func flushLatin() {
++            if latin.count >= 2 { out.insert(latin) }
++            latin = ""
++        }
++        for ch in value.lowercased() {
++            if let scalar = ch.unicodeScalars.first?.value, scalar >= 0x4E00, scalar <= 0x9FFF {
++                flushLatin()
++                han.append(ch)
++            } else if ch.isLetter || ch.isNumber {
++                flushHan()
++                latin.append(ch)
++            } else {
++                flushLatin()
++                flushHan()
++            }
++        }
++        flushLatin()
++        flushHan()
++        return out
++    }
++
++    private static func jaccard(_ a: Set<String>, _ b: Set<String>) -> Double {
++        if a.isEmpty && b.isEmpty { return 0 }
++        let inter = a.intersection(b).count
++        let union = a.count + b.count - inter
++        return union > 0 ? Double(inter) / Double(union) : 0
++    }
++
++    // MARK: - 打分上下文
++
++    private struct Stats {
++        var plays = 0
++        var completes = 0
++        var skips = 0
++        var lastPlayedAt: Double = 0
++        var firstPlayedAt: Double = 0
++    }
++
++    private final class Context {
++        let nowMs: Double
++        let library: [Song]
++        var songs: [String: Song] = [:]
++        var artistsOf: [String: [String]] = [:]
++        var kwOf: [String: Set<String>] = [:]
++        var albumNorm: [String: String] = [:]
++        var kwCache: [String: Double] = [:]
++        var stats: [String: Stats] = [:]
++        var artistScore: [String: Double] = [:]
++        var liked: Set<String> = []
++        var dislikedIds: Set<String> = []
++        var dislikedTracks: Set<String> = []
++        var seeds: [String] = []
++        var cooc: [String: [String: Double]] = [:]
++        var trackIndex: [String: String] = [:]
++        var recordCount = 0
++
++        init(library: [Song], inputs: Inputs, currentSong: Song?, nowMs: Double) {
++            self.nowMs = nowMs
++            self.library = library
++            for song in library where songs[song.identityKey] == nil {
++                songs[song.identityKey] = song
++                prepare(song)
++            }
++            if let currentSong, songs[currentSong.identityKey] == nil {
++                songs[currentSong.identityKey] = currentSong
++                prepare(currentSong)
++            }
++            dislikedIds = inputs.dislikedSongIds
++            dislikedTracks = inputs.dislikedTracks
++
++            var recs = inputs.records
++            for song in inputs.likedSongs {
++                recs.append(RecommendPlayRecord(
++                    songId: song.identityKey, name: song.name, artists: song.artists,
++                    ts: nowMs, playedMs: 0, durationMs: 0,
++                    completed: false, skipped: false, action: "like"
++                ))
++            }
++            // 旧版「最近播放」没有时长：当作隔天各一条完播记录（已有真实记录的歌不重复计）
++            let recordedIds = Set(recs.map { $0.songId })
++            for (index, song) in inputs.legacyHistory.enumerated() where !recordedIds.contains(song.identityKey) {
++                let durMs = max(song.duration, 0) * 1000
++                guard durMs > 0 else { continue }
++                recs.append(RecommendPlayRecord(
++                    songId: song.identityKey, name: song.name, artists: song.artists,
++                    ts: nowMs - Double(index + 1) * 86_400_000, playedMs: durMs, durationMs: durMs,
++                    completed: true, skipped: false, action: nil
++                ))
++            }
++            recordCount = recs.count
++            recs.sort { a, b in
++                if a.ts != b.ts { return a.ts < b.ts }
++                if a.songId != b.songId { return a.songId < b.songId }
++                return (a.action ?? "") < (b.action ?? "")
++            }
++            buildProfile(recs)
++            buildSeeds(recs)
++            buildCooc(recs)
++        }
++
++        private func prepare(_ song: Song) {
++            let key = song.identityKey
++            artistsOf[key] = RecommendEngine.splitArtists(song.artists)
++            kwOf[key] = RecommendEngine.keywords(song.name + " " + song.artists)
++            albumNorm[key] = RecommendEngine.normText(song.album)
++            let track = RecommendEngine.normalizedTrackKey(name: song.name, artists: song.artists)
++            if !track.isEmpty, trackIndex[track] == nil { trackIndex[track] = key }
++        }
++
++        func resolve(_ record: RecommendPlayRecord) -> Song? {
++            if let song = songs[record.songId] { return song }
++            if !record.name.isEmpty || !record.artists.isEmpty {
++                let track = RecommendEngine.normalizedTrackKey(name: record.name, artists: record.artists)
++                if let key = trackIndex[track], let song = songs[key] { return song }
++            }
++            return nil
++        }
++
++        private func decay(_ ts: Double) -> Double {
++            pow(0.5, max(0, nowMs - ts) / (RecommendEngine.halflifeDays * 86_400_000))
++        }
++
++        private func applyPref(_ song: Song, _ weight: Double) {
++            guard weight != 0 else { return }
++            for artist in artistsOf[song.identityKey] ?? [] where !artist.isEmpty {
++                artistScore[artist, default: 0] += weight
++            }
++        }
++
++        private func buildProfile(_ recs: [RecommendPlayRecord]) {
++            for r in recs {
++                guard let song = resolve(r) else { continue }
++                let key = song.identityKey
++                if r.action == "like" {
++                    liked.insert(key)
++                    dislikedIds.remove(key)
++                    applyPref(song, 5 * decay(min(r.ts, nowMs)))
++                    continue
++                }
++                if r.action == "dislike" {
++                    dislikedIds.insert(key)
++                    liked.remove(key)
++                    applyPref(song, -5 * decay(min(r.ts, nowMs)))
++                    continue
++                }
++                guard r.playedMs >= RecommendEngine.minPlayMs else { continue }
++                var st = stats[key] ?? Stats()
++                st.plays += 1
++                let completion: Double = r.durationMs > 0
++                    ? RecommendEngine.clamp(r.playedMs / r.durationMs) : 0
++                let completed = r.completed || (r.durationMs > 0 && completion >= 0.85)
++                let skipped = r.skipped || (r.durationMs > 0 && completion < 0.15)
++                if completed { st.completes += 1 }
++                if skipped { st.skips += 1 }
++                let ts = min(r.ts, nowMs)
++                if st.lastPlayedAt == 0 || ts > st.lastPlayedAt { st.lastPlayedAt = ts }
++                if st.firstPlayedAt == 0 || ts < st.firstPlayedAt { st.firstPlayedAt = ts }
++                stats[key] = st
++                // 时长未知：只记播放次数、不打口味分（不误判成秒切）
++                guard r.durationMs > 0 else { continue }
++                var w = 0.0
++                if skipped { w = -2 }
++                else if completed { w = 3 }
++                else if completion >= 0.5 { w = 1 }
++                if w != 0 { applyPref(song, w * decay(ts)) }
++            }
++        }
++
++        private func buildSeeds(_ recs: [RecommendPlayRecord]) {
++            var out: [String] = []
++            for r in recs.reversed() {
++                guard r.action != "dislike", let song = resolve(r) else { continue }
++                let completion: Double = r.durationMs > 0
++                    ? RecommendEngine.clamp(r.playedMs / r.durationMs) : 0
++                let ok = r.action == "like" || r.completed || completion >= 0.5
++                guard ok, !out.contains(song.identityKey) else { continue }
++                out.append(song.identityKey)
++                if out.count >= RecommendEngine.seedsSize { break }
++            }
++            seeds = out
++        }
++
++        private func buildCooc(_ recs: [RecommendPlayRecord]) {
++            var seq: [String] = []
++            for r in recs {
++                guard r.action != "dislike", let song = resolve(r) else { continue }
++                let completion: Double = r.durationMs > 0
++                    ? RecommendEngine.clamp(r.playedMs / r.durationMs) : 0
++                if r.action == "like" || r.completed || completion >= 0.5 {
++                    if seq.last != song.identityKey { seq.append(song.identityKey) }
++                }
++            }
++            guard seq.count > 1 else { return }
++            var co: [String: [String: Double]] = [:]
++            func push(_ a: String, _ b: String, _ w: Double) {
++                co[a, default: [:]][b, default: 0] += w
++            }
++            for i in 0..<seq.count {
++                let a = seq[i]
++                for d in 1...RecommendEngine.coocWindow {
++                    for j in [i - d, i + d] where j >= 0 && j < seq.count {
++                        let b = seq[j]
++                        if a == b { continue }
++                        push(a, b, 1 / Double(d))
++                    }
++                }
++            }
++            var total: [String: Double] = [:]
++            for (a, m) in co { total[a] = m.values.reduce(0, +) }
++            var norm: [String: [String: Double]] = [:]
++            for (a, m) in co {
++                var out: [String: Double] = [:]
++                let ta = total[a] ?? 1
++                for (b, v) in m {
++                    let denom = (ta * (total[b] ?? 1)).squareRoot()
++                    if denom > 0 { out[b] = v / denom }
++                }
++                norm[a] = out
++            }
++            cooc = norm
++        }
++    }
++    // MARK: - 相似度 / 候选 / 打分 / 重排
++
++    private static func similarity(_ a: Song, _ b: Song, _ ctx: Context) -> Double {
++        if a.identityKey == b.identityKey { return 1 }
++        let ka = a.identityKey, kb = b.identityKey
++        let aa = Set(ctx.artistsOf[ka] ?? []), bb = Set(ctx.artistsOf[kb] ?? [])
++        let artist: Double = aa.isDisjoint(with: bb) ? 0 : 1
++        let an = ctx.albumNorm[ka] ?? "", bn = ctx.albumNorm[kb] ?? ""
++        let album: Double = (!an.isEmpty && an == bn) ? 1 : 0
++        let cacheKey = ka < kb ? ka + "|" + kb : kb + "|" + ka
++        let kw: Double
++        if let hit = ctx.kwCache[cacheKey] { kw = hit }
++        else {
++            kw = jaccard(ctx.kwOf[ka] ?? [], ctx.kwOf[kb] ?? [])
++            ctx.kwCache[cacheKey] = kw
++        }
++        var dur = 0.0
++        if a.duration > 0 && b.duration > 0 {
++            let diff = abs(a.duration - b.duration)
++            dur = diff <= 30 ? 1 : (diff <= 90 ? 0.5 : 0)
++        }
++        let co = ctx.cooc[ka]?[kb] ?? 0
++        return simArtist * artist + simAlbum * album + simKw * kw + simDur * dur + simCooc * co
++    }
++
++    private static func normPref(_ value: Double, _ maxValue: Double) -> Double {
++        guard value > 0, maxValue > 0 else { return 0 }
++        return clamp(value / maxValue)
++    }
++
++    private struct Cand {
++        let song: Song
++        var source: String
++        var recallScore: Double
++        var score: Double = 0
++        var reasons: [String] = []
++        var isNew: Bool = false
++    }
++
++    private static func buildPool(_ ctx: Context, mode: Mode, currentSong: Song?, radioHistory: [String]) -> [Song] {
++        let recentRadio = Set(radioHistory.suffix(radioExcludeRecent))
++        return ctx.library.filter { song in
++            let key = song.identityKey
++            if ctx.dislikedIds.contains(key) { return false }
++            if ctx.dislikedTracks.contains(normalizedTrackKey(name: song.name, artists: song.artists)) { return false }
++            if key == currentSong?.identityKey { return false }
++            if mode == .radio {
++                if recentRadio.contains(key) { return false }
++                if let st = ctx.stats[key], ctx.nowMs - st.lastPlayedAt < 3 * msPerDay { return false }
++            }
++            return true
++        }
++    }
++
++    private static func scoreCandidates(_ cands: inout [Cand], ctx: Context, seed: UInt32, seedSongs: [Song]) {
++        var maxArtist = 0.0
++        for v in ctx.artistScore.values where v > maxArtist { maxArtist = v }
++        var maxPlays = 0
++        for st in ctx.stats.values where st.plays > maxPlays { maxPlays = st.plays }
++        let maxLog = log1p(Double(maxPlays))
++        for index in cands.indices {
++            let song = cands[index].song
++            let key = song.identityKey
++            var simScore = 0.0
++            for seedSong in seedSongs { simScore = max(simScore, similarity(seedSong, song, ctx)) }
++            var artistAff = 0.0
++            for a in ctx.artistsOf[key] ?? [] { artistAff = max(artistAff, normPref(ctx.artistScore[a] ?? 0, maxArtist)) }
++            let taste = 0.6 * artistAff
++            let st = ctx.stats[key]
++            let fresh: Double
++            if let st, st.plays > 0 {
++                let days = (ctx.nowMs - st.lastPlayedAt) / msPerDay
++                fresh = days < 3 ? -0.5 : (days < 7 ? 0 : (days < 30 ? 0.5 : 0.8))
++            } else {
++                fresh = 1.0
++            }
++            let pop: Double = maxPlays > 0 ? clamp(log1p(Double(st?.plays ?? 0)) / maxLog) : 0
++            let noise = hash01("\(seed):\(key)")
++            var penalty = 0.0
++            if let st, st.plays > 0, (ctx.nowMs - st.lastPlayedAt) / msPerDay < 3 { penalty += 0.6 }
++            if let st, st.skips >= 2 { penalty += 0.3 }
++            if ctx.liked.contains(key) { penalty += 0.3 }
++            var score = wSim * simScore + wTaste * taste + wFresh * fresh + wPop * pop + wNoise * noise - penalty
++            if cands[index].source == "explore" { score += wExploreBonus }
++            score += hash01("\(seed):tie:\(key)") * 1e-6
++            cands[index].score = score
++            cands[index].isNew = (st?.plays ?? 0) == 0
++            cands[index].reasons = reasons(for: song, simScore: simScore, artistAff: artistAff,
++                                          source: cands[index].source, seedSongs: seedSongs, ctx: ctx)
++        }
++    }
++
++    private static func reasons(for song: Song, simScore: Double, artistAff: Double, source: String, seedSongs: [Song], ctx: Context) -> [String] {
++        if simScore >= 0.5 {
++            var best: Song?
++            var bestScore = -1.0
++            for seed in seedSongs {
++                let v = similarity(seed, song, ctx)
++                if v > bestScore { bestScore = v; best = seed }
++            }
++            if let best {
++                let shared = (ctx.artistsOf[best.identityKey] ?? []).first { (ctx.artistsOf[song.identityKey] ?? []).contains($0) }
++                if let shared { return ["你常听 \(shared)，和《\(best.name)》很像"] }
++                return ["和《\(best.name)》风格相近"]
++            }
++        }
++        if artistAff >= 0.8, let first = (ctx.artistsOf[song.identityKey] ?? []).first { return ["你常听 \(first)"] }
++        if source == "explore" { return ["没听过，试试看"] }
++        if source == "hot" { return ["最近听得最多"] }
++        if source == "fresh" { return ["新加入曲库"] }
++        return ["为你推荐"]
++    }
++
++    private static func buildCandidates(_ ctx: Context, pool: [Song], count: Int, seed: UInt32, seedSongs: [Song]) -> [Cand] {
++        guard !pool.isEmpty else { return [] }
++        let seedIds = Set(seedSongs.map(\.identityKey))
++        var candMap: [String: Cand] = [:]
++        func add(_ song: Song, _ source: String, _ recall: Double) {
++            if var existing = candMap[song.identityKey] {
++                if recall > existing.recallScore {
++                    existing.source = source
++                    existing.recallScore = recall
++                    candMap[song.identityKey] = existing
++                }
++            } else {
++                candMap[song.identityKey] = Cand(song: song, source: source, recallScore: recall)
++            }
++        }
++        if pool.count <= recallCap {
++            for song in pool { add(song, "all", 0.5) }
++        } else {
++            var maxArtist = 0.0
++            for v in ctx.artistScore.values where v > maxArtist { maxArtist = v }
++            let topArtists = ctx.artistScore.filter { $0.value > 0 }
++                .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
++                .prefix(5).map { $0.key }
++            // R1 相似召回
++            for song in pool {
++                if seedIds.contains(song.identityKey) { continue }
++                var best = 0.0
++                for seedSong in seedSongs { best = max(best, similarity(seedSong, song, ctx)) }
++                if best >= 0.25 { add(song, "similar", best) }
++            }
++            // R2 偏好召回（歌手）
++            for song in pool {
++                let artists = ctx.artistsOf[song.identityKey] ?? []
++                guard let hit = artists.first(where: { topArtists.contains($0) }) else { continue }
++                let st = ctx.stats[song.identityKey]
++                if st == nil || ctx.nowMs - (st?.lastPlayedAt ?? 0) > 7 * msPerDay {
++                    add(song, "artist", normPref(ctx.artistScore[hit] ?? 0, maxArtist))
++                }
++            }
++            // R3 探索召回（没听过的歌）
++            let unheard = pool.filter { (ctx.stats[$0.identityKey]?.plays ?? 0) == 0 }
++            let exploreNeed = max(0, Int(ceil(Double(count * recallFactor) * exploreRatio)))
++            if exploreNeed > 0, !unheard.isEmpty {
++                let picked = unheard.sorted { a, b in
++                    let ha = hash01("\(seed):explore:\(a.identityKey)")
++                    let hb = hash01("\(seed):explore:\(b.identityKey)")
++                    return ha != hb ? ha < hb : a.identityKey < b.identityKey
++                }.prefix(exploreNeed)
++                for song in picked { add(song, "explore", 0.3) }
++            }
++            // R4 兜底（热歌 / 新加入）
++            if candMap.count < count * 3 {
++                let hot = pool.filter { (ctx.stats[$0.identityKey]?.plays ?? 0) > 0 }
++                    .sorted { a, b in
++                        let pa = ctx.stats[a.identityKey]?.plays ?? 0
++                        let pb = ctx.stats[b.identityKey]?.plays ?? 0
++                        return pa != pb ? pa > pb : a.identityKey < b.identityKey
++                    }.prefix(20)
++                for song in hot { add(song, "hot", 0.2) }
++                let fresh = pool.sorted { $0.identityKey < $1.identityKey }.prefix(20)
++                for song in fresh { add(song, "fresh", 0.2) }
++            }
++            // 每路截断 80 → 总量 300
++            var bySource: [String: [Cand]] = [:]
++            for cand in candMap.values { bySource[cand.source, default: []].append(cand) }
++            var capped: [Cand] = []
++            for (_, arr) in bySource {
++                let sortedArr = arr.sorted { a, b in
++                    a.recallScore != b.recallScore ? a.recallScore > b.recallScore : a.song.identityKey < b.song.identityKey
++                }
++                capped.append(contentsOf: sortedArr.prefix(perSourceCap))
++            }
++            capped.sort { a, b in
++                a.recallScore != b.recallScore ? a.recallScore > b.recallScore : a.song.identityKey < b.song.identityKey
++            }
++            candMap = [:]
++            for cand in capped.prefix(recallCap) { candMap[cand.song.identityKey] = cand }
++        }
++        var cands = candMap.values.sorted { $0.song.identityKey < $1.song.identityKey }
++        scoreCandidates(&cands, ctx: ctx, seed: seed, seedSongs: seedSongs)
++        return cands
++    }
++
++    private static func artistKey(_ c: Cand) -> String {
++        splitArtists(c.song.artists).first ?? ""
++    }
++
++    private static func rerank(_ cands: [Cand], count: Int) -> [Cand] {
++        let sorted = cands.sorted { a, b in
++            a.score != b.score ? a.score > b.score : a.song.identityKey < b.song.identityKey
++        }
++        let maxPerArtist = count <= 20 ? maxPerArtistSmall : maxPerArtistLarge
++        var picked: [Cand] = []
++        var taken = Set<String>()
++        var artistCount: [String: Int] = [:]
++
++        func tryPick(from pool: [Cand], lastArtist: String?, requireNew: Bool) -> Cand? {
++            var best: Cand?
++            var bestD = -Double.infinity
++            for c in pool {
++                if taken.contains(c.song.identityKey) { continue }
++                if requireNew && !c.isNew { continue }
++                let a = artistKey(c)
++                let ac = artistCount[a] ?? 0
++                if ac >= maxPerArtist { continue }
++                var d = c.score - 1.0 * Double(ac * ac)
++                if let lastArtist, a == lastArtist { d -= 2.0 }
++                if d > bestD + 1e-12 { bestD = d; best = c }
++            }
++            return best
++        }
++
++        while picked.count < count {
++            let lastArtist = picked.last.map { artistKey($0) }
++            var next: Cand?
++            if (picked.count + 1) % everyN == 0 {
++                next = tryPick(from: sorted, lastArtist: lastArtist, requireNew: true)
++            }
++            if next == nil { next = tryPick(from: sorted, lastArtist: lastArtist, requireNew: false) }
++            if next == nil {
++                // 所有歌手都到上限：放宽上限再选一次（曲库很小时才会发生）
++                var best: Cand?
++                var bestD = -Double.infinity
++                for c in sorted where !taken.contains(c.song.identityKey) {
++                    let a = artistKey(c)
++                    let ac = artistCount[a] ?? 0
++                    var d = c.score - 1.0 * Double(ac * ac)
++                    if let lastArtist, a == lastArtist { d -= 2.0 }
++                    if d > bestD { bestD = d; best = c }
++                }
++                next = best
++            }
++            guard let pick = next else { break }
++            taken.insert(pick.song.identityKey)
++            picked.append(pick)
++            artistCount[artistKey(pick), default: 0] += 1
++        }
++
++        // 首尾修正：第一首尽量「熟悉 + 高分」，最后一首尽量没听过的
++        if picked.count >= 2 {
++            if picked[0].isNew {
++                let secondArtist = artistKey(picked[1])
++                if let idx = picked.indices.first(where: { i in
++                    i > 0 && !picked[i].isNew && picked[i].score >= picked[0].score * 0.6
++                        && artistKey(picked[i]) != secondArtist
++                }) {
++                    let c = picked.remove(at: idx)
++                    picked.insert(c, at: 0)
++                }
++            }
++            if let last = picked.last, !last.isNew, picked.count >= 2 {
++                let beforeLastArtist = artistKey(picked[picked.count - 2])
++                if let idx = picked.indices.first(where: { i in
++                    i < picked.count - 1 && picked[i].isNew && artistKey(picked[i]) != beforeLastArtist
++                }) {
++                    let c = picked.remove(at: idx)
++                    picked.append(c)
++                }
++            }
++        }
++
++        // 新歌（没听过）配额纠偏：不足 exploreRatio 时从末尾把非新歌换成新的
++        let exploreBudget = min(count, max(1, Int(ceil(Double(count) * exploreRatio))))
++        var newCount = picked.filter { $0.isNew }.count
++        if newCount < exploreBudget {
++            var spare = sorted.filter { $0.isNew && !taken.contains($0.song.identityKey) }
++            var i = picked.count - 1
++            while i >= 0 && newCount < exploreBudget && !spare.isEmpty {
++                if !picked[i].isNew {
++                    let prevA = i > 0 ? artistKey(picked[i - 1]) : nil
++                    let nextA = i < picked.count - 1 ? artistKey(picked[i + 1]) : nil
++                    if let j = spare.firstIndex(where: { c in
++                        let a = artistKey(c)
++                        return a != prevA && a != nextA
++                    }) {
++                        let c = spare.remove(at: j)
++                        taken.remove(picked[i].song.identityKey)
++                        taken.insert(c.song.identityKey)
++                        picked[i] = c
++                        newCount += 1
++                    }
++                }
++                i -= 1
++            }
++        }
++        return picked
++    }
++    // MARK: - 入口
++
++    static func localDayString(_ date: Date) -> String {
++        let formatter = DateFormatter()
++        formatter.calendar = Calendar(identifier: .gregorian)
++        formatter.locale = Locale(identifier: "en_US_POSIX")
++        formatter.timeZone = .current
++        formatter.dateFormat = "yyyy-MM-dd"
++        return formatter.string(from: date)
++    }
++
++    static var userSalt: String {
++        let key = "sonicove.recommend.userSalt"
++        if let saved = UserDefaults.standard.string(forKey: key), !saved.isEmpty { return saved }
++        let fresh = UUID().uuidString
++        UserDefaults.standard.set(fresh, forKey: key)
++        return fresh
++    }
++
++    static func recommend(
++        library: [Song], inputs: Inputs, count: Int, mode: Mode = .list,
++        currentSong: Song? = nil, radioHistory: [String] = [],
++        seed: UInt32? = nil, now: Date = Date()
++    ) -> [Result] {
++        guard count > 0, !library.isEmpty else { return [] }
++        // daily：以本地当天 0 点为 now（衰减不随毫秒漂移，当天多次调用结果完全一致）
++        let effectiveNow: Date = mode == .daily ? Calendar.current.startOfDay(for: now) : now
++        let nowMs = effectiveNow.timeIntervalSince1970 * 1000
++        let ctx = Context(library: library, inputs: inputs, currentSong: currentSong, nowMs: nowMs)
++        let effectiveSeed: UInt32
++        if let seed {
++            effectiveSeed = seed
++        } else if mode == .daily {
++            // 本地日期（非 UTC），过本地零点自动换一天
++            effectiveSeed = hash32(userSalt + ":" + localDayString(now))
++        } else {
++            effectiveSeed = UInt32.random(in: 0...UInt32.max)
++        }
++        let pool = buildPool(ctx, mode: mode, currentSong: currentSong, radioHistory: radioHistory)
++        guard !pool.isEmpty else { return [] }
++
++        // 冷启动（历史不足 5 条）：直接从全库按哈希取（不经过召回，避免大曲库时不足 count）
++        if ctx.recordCount < 5 {
++            let shuffled = pool.sorted { a, b in
++                let ha = hash01("\(effectiveSeed):cold:\(a.identityKey)")
++                let hb = hash01("\(effectiveSeed):cold:\(b.identityKey)")
++                return ha != hb ? ha < hb : a.identityKey < b.identityKey
++            }
++            return shuffled.prefix(count).map { song in
++                Result(song: song, score: 0, reasons: ["为你推荐"], source: "cold",
++                       isNew: (ctx.stats[song.identityKey]?.plays ?? 0) == 0)
++            }
++        }
++
++        var seedSongs: [Song] = []
++        for id in ctx.seeds {
++            if let song = ctx.songs[id], song.identityKey != currentSong?.identityKey { seedSongs.append(song) }
++        }
++        if mode == .radio, let currentSong { seedSongs = [currentSong] }
++
++        let cands = buildCandidates(ctx, pool: pool, count: count, seed: effectiveSeed, seedSongs: seedSongs)
++        guard !cands.isEmpty else { return [] }
++        let picked = rerank(cands, count: count)
++        return picked.map { Result(song: $0.song, score: $0.score, reasons: $0.reasons, source: $0.source, isNew: $0.isNew) }
++    }
++
++    /// 电台：给定当前歌，返回下一首（配合 radioHistory 避免来回重复）
++    static func nextInRadio(
++        library: [Song], inputs: Inputs, currentSong: Song, radioHistory: [String],
++        seed: UInt32? = nil, now: Date = Date()
++    ) -> Result? {
++        guard !library.isEmpty else { return nil }
++        let nowMs = now.timeIntervalSince1970 * 1000
++        let ctx = Context(library: library, inputs: inputs, currentSong: currentSong, nowMs: nowMs)
++        let pool = buildPool(ctx, mode: .radio, currentSong: currentSong, radioHistory: radioHistory)
++        guard !pool.isEmpty else { return nil }
++        let effectiveSeed: UInt32 = seed ?? UInt32.random(in: 0...UInt32.max)
++        var cands = buildCandidates(ctx, pool: pool, count: 1, seed: effectiveSeed, seedSongs: [currentSong])
++        guard !cands.isEmpty else { return nil }
++        cands.sort { a, b in a.score != b.score ? a.score > b.score : a.song.identityKey < b.song.identityKey }
++        let r = hash01("\(effectiveSeed):\(currentSong.identityKey):\(radioHistory.count)")
++        var pick: Cand?
++        if r < radioTop3Random {
++            let k = min(3, cands.count)
++            let idx = Int(hash01("\(effectiveSeed):pick:\(currentSong.identityKey):\(radioHistory.count)") * Double(k)) % k
++            pick = cands[idx]
++        } else {
++            pick = cands.first { c in
++                (ctx.stats[c.song.identityKey]?.plays ?? 0) == 0 && similarity(currentSong, c.song, ctx) < 0.5
++            } ?? cands[0]
++        }
++        guard let pick else { return nil }
++        return Result(song: pick.song, score: pick.score, reasons: pick.reasons, source: pick.source, isNew: pick.isNew)
++    }
++}
++
++/// 一次播放（或喜欢 / 不感兴趣）的记录
++struct RecommendPlayRecord: Codable, Hashable {
++    let songId: String
++    var name: String = ""
++    var artists: String = ""
++    /// 开始播放时间（毫秒时间戳）
++    let ts: Double
++    var playedMs: Double
++    var durationMs: Double
++    var completed: Bool
++    var skipped: Bool
++    var action: String? = nil
++}
+diff --git a/Sonicove/RecommendFeedStore.swift b/Sonicove/RecommendFeedStore.swift
+new file mode 100644
+--- /dev/null
++++ b/Sonicove/RecommendFeedStore.swift
+@@ -0,0 +1,367 @@
++import SwiftUI
++
++extension SearchProvider {
++    var songSource: SongSource {
++        switch self {
++        case .netease: return .netease
++        case .qq: return .qq
++        case .kugou: return .kugou
++        case .kuwo: return .kuwo
++        case .migu: return .migu
++        case .qishui: return .qishui
++        }
++    }
++}
++
++/// 0.0.122：播放记录 / 喜欢 / 不感兴趣 / 电台已播 的本地存储。
++/// - 每次播放（实际在播的时间，不含暂停）累计 playedMs；切歌 / 播完 / 暂停时落一条记录；
++///   playedMs < 3 秒视为误触丢弃（`RecommendEngine.minPlayMs`）。
++/// - 不感兴趣（disliked）：按 songId + 归一化「歌名|首位歌手」双 key 屏蔽（跨平台同名同歌手一起屏蔽）。
++final class RecommendHistoryStore: ObservableObject {
++    static let shared = RecommendHistoryStore()
++
++    @Published private(set) var records: [RecommendPlayRecord] = []
++    @Published private(set) var dislikedIds: Set<String> = []
++    @Published private(set) var dislikedTracks: Set<String> = []
++    /// 电台续播已经放过的歌（最近 50 条，电台避开最近 10 首）
++    @Published private(set) var radioHistory: [String] = []
++
++    private struct ActiveSession {
++        let songId: String
++        let name: String
++        let artists: String
++        let ts: Double
++        var playedMs: Double
++        let durationMs: Double
++    }
++
++    private struct Persisted: Codable {
++        var records: [RecommendPlayRecord]
++        var dislikedIds: [String]
++        var dislikedTracks: [String]
++        var radioHistory: [String]
++    }
++
++    private var active: ActiveSession?
++    private let saveQueue = DispatchQueue(label: "sonicove.recommend.state.save", qos: .utility)
++
++    private var fileURL: URL {
++        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
++            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
++        return base.appendingPathComponent("SonicoveRecommendState.json")
++    }
++
++    private init() {
++        guard let data = try? Data(contentsOf: fileURL),
++              let saved = try? JSONDecoder().decode(Persisted.self, from: data) else { return }
++        records = saved.records
++        dislikedIds = Set(saved.dislikedIds)
++        dislikedTracks = Set(saved.dislikedTracks)
++        radioHistory = saved.radioHistory
++    }
++
++    // MARK: - 播放会话
++
++    func begin(song: Song) {
++        if let active, active.songId == song.identityKey { return }
++        finish()
++        active = ActiveSession(
++            songId: song.identityKey,
++            name: song.name,
++            artists: song.artists,
++            ts: Date().timeIntervalSince1970 * 1000,
++            playedMs: 0,
++            durationMs: max(song.duration, 0) * 1000
++        )
++    }
++
++    func addPlayed(_ seconds: Double) {
++        guard seconds > 0, var session = active else { return }
++        session.playedMs += seconds * 1000
++        if session.durationMs > 0 { session.playedMs = min(session.playedMs, session.durationMs) }
++        active = session
++    }
++
++    /// 暂停 / 切走前收尾（不足 3 秒的丢弃）
++    func finish() {
++        guard let session = active else { return }
++        active = nil
++        guard session.playedMs >= RecommendEngine.minPlayMs else { return }
++        let completion: Double = session.durationMs > 0
++            ? RecommendEngine.clamp(session.playedMs / session.durationMs) : 0
++        let record = RecommendPlayRecord(
++            songId: session.songId,
++            name: session.name,
++            artists: session.artists,
++            ts: session.ts,
++            playedMs: session.playedMs,
++            durationMs: session.durationMs,
++            completed: session.durationMs > 0 && completion >= 0.85,
++            skipped: session.durationMs > 0 && completion < 0.15,
++            action: nil
++        )
++        append(record)
++    }
++
++    /// 一首歌自然播完（AVPlayerItemDidPlayToEndTime）
++    func finishCompleted() {
++        guard var session = active else { return }
++        if session.durationMs > 0 { session.playedMs = max(session.playedMs, session.durationMs) }
++        active = session
++        finish()
++    }
++
++    /// 打断当前会话但不入库（播放失败 / 换歌匹配到别的平台等）
++    func cancelActive() {
++        active = nil
++    }
++
++    private func append(_ record: RecommendPlayRecord) {
++        records.append(record)
++        if records.count > 2000 { records.removeFirst(records.count - 2000) }
++        persist()
++    }
++
++    // MARK: - 不感兴趣
++
++    func isDisliked(_ song: Song) -> Bool {
++        dislikedIds.contains(song.identityKey)
++            || dislikedTracks.contains(RecommendEngine.normalizedTrackKey(name: song.name, artists: song.artists))
++    }
++
++    func toggleDisliked(_ song: Song) {
++        let track = RecommendEngine.normalizedTrackKey(name: song.name, artists: song.artists)
++        if isDisliked(song) {
++            dislikedIds.remove(song.identityKey)
++            dislikedTracks.remove(track)
++        } else {
++            dislikedIds.insert(song.identityKey)
++            dislikedTracks.insert(track)
++        }
++        persist()
++    }
++
++    // MARK: - 电台已播
++
++    func appendRadioHistory(_ songId: String) {
++        radioHistory.removeAll { $0 == songId }
++        radioHistory.append(songId)
++        if radioHistory.count > 50 { radioHistory.removeFirst(radioHistory.count - 50) }
++        persist()
++    }
++
++    func resetRadioHistory() {
++        guard !radioHistory.isEmpty else { return }
++        radioHistory = []
++        persist()
++    }
++
++    // MARK: - 落盘
++
++    private func persist() {
++        let snapshot = Persisted(
++            records: records,
++            dislikedIds: Array(dislikedIds),
++            dislikedTracks: Array(dislikedTracks),
++            radioHistory: radioHistory
++        )
++        let url = fileURL
++        saveQueue.async {
++            if let data = try? JSONEncoder().encode(snapshot) {
++                try? data.write(to: url, options: .atomic)
++            }
++        }
++    }
++}
++/// 0.0.122：把「当前平台曲库 + 播放记录 + 红心 + 不感兴趣」交给 RecommendEngine 的统一入口。
++@MainActor
++enum RecommendFeed {
++    static func likedSongs() -> [Song] {
++        let favorites = FavoritesStore.shared
++        return favorites.neteaseFavoriteSongs + favorites.qqFavoriteSongs
++            + favorites.kugouFavoriteSongs + favorites.kugouOfficialFavoriteSongs
++    }
++
++    static func inputs() -> RecommendEngine.Inputs {
++        let history = RecommendHistoryStore.shared
++        return RecommendEngine.Inputs(
++            records: history.records,
++            likedSongs: likedSongs(),
++            dislikedSongIds: history.dislikedIds,
++            dislikedTracks: history.dislikedTracks,
++            legacyHistory: PlayerManager.shared.history
++        )
++    }
++
++    /// 猜你喜欢：每次点开重算（list 模式，带随机扰动）；不足 200 先用当前平台曲库补，再不够用官方榜单补齐。
++    static func recommendList(for source: SearchProvider, count: Int = GuessRecommendationEngine.targetCount) async -> [Song] {
++        guard source != .qishui else { return [] }
++        let library = await RecommendLibraryStore.shared.songs(for: source)
++        guard !library.isEmpty else { return [] }
++        let playing = PlayerManager.shared.currentSong
++        let currentSong = playing?.source == source.songSource ? playing : nil
++        let input = inputs()
++        let results = RecommendEngine.recommend(
++            library: library,
++            inputs: input,
++            count: count,
++            mode: .list,
++            currentSong: currentSong
++        )
++        var out: [Song] = []
++        var seen = Set<String>()
++        func append(_ song: Song) {
++            guard out.count < count else { return }
++            if input.dislikedSongIds.contains(song.identityKey) { return }
++            let track = RecommendEngine.normalizedTrackKey(name: song.name, artists: song.artists)
++            if input.dislikedTracks.contains(track) { return }
++            if seen.insert(song.identityKey).inserted { out.append(song) }
++        }
++        for item in results { append(item.song) }
++        if out.count < count {
++            for song in library { append(song) }
++        }
++        if out.count < count {
++            let filled = await PlatformDailyFeed.fill(source: source, seed: out)
++            for song in filled { append(song) }
++        }
++        return out
++    }
++
++    /// 电台续播：以当前歌为种子取下一首（曲库 = 当前平台曲库；队列里已有的歌不再选）
++    static func nextInRadio(for source: SearchProvider, currentSong: Song) async -> Song? {
++        guard source != .qishui else { return nil }
++        let library = await RecommendLibraryStore.shared.songs(for: source)
++        guard !library.isEmpty else { return nil }
++        let queued = Set(PlayerManager.shared.queue.map(\.identityKey))
++        let filtered = library.filter { !queued.contains($0.identityKey) }
++        let pool = filtered.isEmpty ? library : filtered
++        let input = inputs()
++        let item = RecommendEngine.nextInRadio(
++            library: pool,
++            inputs: input,
++            currentSong: currentSong,
++            radioHistory: RecommendHistoryStore.shared.radioHistory
++        )
++        return item?.song
++    }
++}
++
++/// 0.0.122：当前平台曲库 = 该平台红心 + 历史 + 每日推荐（含官方榜补齐） + 官方个性化猜你喜欢。
++/// 内存 + 磁盘（Caches/SonicoveRecommendLibrary）各缓存 24 小时，无网也能用上次的。
++@MainActor
++final class RecommendLibraryStore {
++    static let shared = RecommendLibraryStore()
++
++    private var memory: [String: (songs: [Song], at: Date)] = [:]
++    private var loading: [String: Task<[Song], Never>] = [:]
++    private let ttl: TimeInterval = 24 * 3600
++    private let maxCount = 1000
++
++    private var cacheDirectory: URL {
++        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
++            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
++        return base.appendingPathComponent("SonicoveRecommendLibrary", isDirectory: true)
++    }
++
++    private func fileURL(for source: SearchProvider) -> URL {
++        cacheDirectory.appendingPathComponent(source.rawValue + ".json")
++    }
++
++    private func loadDisk(for source: SearchProvider) -> (songs: [Song], at: Date)? {
++        let url = fileURL(for: source)
++        guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey]),
++              let at = values.contentModificationDate,
++              Date().timeIntervalSince(at) < ttl,
++              let data = try? Data(contentsOf: url),
++              let songs = try? JSONDecoder().decode([Song].self, from: data),
++              !songs.isEmpty else { return nil }
++        return (songs, at)
++    }
++
++    private func saveDisk(_ songs: [Song], for source: SearchProvider) {
++        let dir = cacheDirectory
++        let url = fileURL(for: source)
++        guard let data = try? JSONEncoder().encode(songs) else { return }
++        Task.detached(priority: .utility) {
++            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
++            try? data.write(to: url, options: .atomic)
++        }
++    }
++
++    /// 同步取缓存（内存 → 磁盘）；没有或已过期返回 nil
++    func cachedSongs(for source: SearchProvider) -> [Song]? {
++        guard source != .qishui else { return [] }
++        if let entry = memory[source.rawValue], Date().timeIntervalSince(entry.at) < ttl {
++            return entry.songs
++        }
++        if let disk = loadDisk(for: source) {
++            memory[source.rawValue] = disk
++            return disk.songs
++        }
++        return nil
++    }
++
++    func songs(for source: SearchProvider, force: Bool = false) async -> [Song] {
++        guard source != .qishui else { return [] }
++        if !force, let cached = cachedSongs(for: source) { return cached }
++        if let task = loading[source.rawValue] { return await task.value }
++        let task = Task { @MainActor in
++            await self.build(source: source)
++        }
++        loading[source.rawValue] = task
++        let songs = await task.value
++        loading[source.rawValue] = nil
++        return songs
++    }
++
++    private func build(source: SearchProvider) async -> [Song] {
++        var merged: [Song] = []
++        var seen = Set<String>()
++        func add(_ list: [Song]) {
++            for song in list where merged.count < maxCount && seen.insert(song.identityKey).inserted {
++                merged.append(song)
++            }
++        }
++        let songSource = source.songSource
++        // 本地：当前平台的红心 + 最近播放
++        add(RecommendFeed.likedSongs().filter { $0.source == songSource })
++        add(PlayerManager.shared.history.filter { $0.source == songSource })
++        // 云端：每日推荐（含官方榜补齐到 200）+ 平台官方个性化（私人 FM / 雷达 / 推荐歌单 / 为你精选）
++        async let dailyTask = PlatformDailyFeed.songs(for: source)
++        async let guessTask = PlatformGuessFeed.seedSongs(for: source)
++        add(await dailyTask)
++        add(await guessTask)
++        guard !merged.isEmpty else { return [] }
++        memory[source.rawValue] = (merged, Date())
++        saveDisk(merged, for: source)
++        return merged
++    }
++}
++
++/// 0.0.122：「电台续播」卡片封面（= 引擎算出的下一首 / 猜你喜欢第一首的封面）
++@MainActor
++final class RadioFeedStore: ObservableObject {
++    static let shared = RadioFeedStore()
++
++    @Published private(set) var covers: [String: URL] = [:]
++    private var preparing = Set<String>()
++
++    func loadCoverIfNeeded(for source: SearchProvider, force: Bool = false) async {
++        guard source != .qishui else { return }
++        guard !preparing.contains(source.rawValue) else { return }
++        if !force, covers[source.rawValue] != nil { return }
++        preparing.insert(source.rawValue)
++        defer { preparing.remove(source.rawValue) }
++        let playing = PlayerManager.shared.currentSong
++        var cover: URL?
++        if let playing, playing.source == source.songSource {
++            cover = await RecommendFeed.nextInRadio(for: source, currentSong: playing)?.coverURL
++        }
++        if cover == nil {
++            let list = await RecommendFeed.recommendList(for: source, count: 5)
++            cover = list.first?.coverURL
++        }
++        if let cover { covers[source.rawValue] = cover }
++    }
++}
 diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
 --- a/Sonicove/RecordPlayerView.swift
 +++ b/Sonicove/RecordPlayerView.swift
@@ -16121,7 +17450,16 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
 diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 --- a/Sonicove/SongCell.swift
 +++ b/Sonicove/SongCell.swift
-@@ -16,12 +16,52 @@
+@@ -4,6 +4,8 @@
+     @EnvironmentObject private var theme: ThemeStore
+     @EnvironmentObject private var player: PlayerManager
+     @EnvironmentObject private var auth: AuthStore
++    /// 0.0.122：「不感兴趣」状态（本地推荐引擎会过滤掉）
++    @ObservedObject private var recommendHistory = RecommendHistoryStore.shared
+     @AppStorage("sonicove.uiStyle") private var uiStyleRaw = SonicoveUIStyle.liquid.rawValue
+     @AppStorage("sonicove.showSongVIPBadge") private var showSongVIPBadge = true
+ 
+@@ -16,12 +18,52 @@
      var playbackContext: [Song] = []
      var playbackIndex: Int?
      var onTap: (() -> Void)?
@@ -16174,7 +17512,7 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
      }
  
      private var isNativeClean: Bool {
-@@ -60,23 +100,27 @@
+@@ -60,24 +102,28 @@
              }
              .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
              Spacer(minLength: 0)
@@ -16202,15 +17540,36 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
 +            }
          }
          .contextMenu {
-+            Button {
+             Button {
 +                showDownload = true
 +            } label: {
 +                Label("下载", systemImage: "arrow.down.circle")
 +            }
-             Button {
++            Button {
                  player.playNext(song)
              } label: {
-@@ -109,20 +153,55 @@
+                 Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+@@ -86,6 +132,19 @@
+                 showAddToPlaylist = true
+             } label: {
+                 Label("添加到歌单", systemImage: "text.badge.plus")
++            }
++            Button {
++                recommendHistory.toggleDisliked(song)
++                ToastCenter.shared.show(
++                    recommendHistory.isDisliked(song)
++                        ? "已标记不感兴趣，推荐会避开这首歌"
++                        : "已取消不感兴趣"
++                )
++            } label: {
++                Label(
++                    recommendHistory.isDisliked(song) ? "取消不感兴趣" : "不感兴趣",
++                    systemImage: "hand.thumbsdown"
++                )
+             }
+             if !isCurrent {
+                 Button {
+@@ -109,20 +168,55 @@
  
      var body: some View {
          let _ = theme.accent
@@ -17580,8 +18939,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.121"
-+        CURRENT_PROJECT_VERSION: "121"
++        MARKETING_VERSION: "0.0.122"
++        CURRENT_PROJECT_VERSION: "122"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
