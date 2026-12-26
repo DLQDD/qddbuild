@@ -5213,7 +5213,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
  }
  
  struct DiscoverView: View {
-@@ -29,6 +33,10 @@
+@@ -29,6 +33,12 @@
      @State private var navigationPath: [DiscoverRoute] = []
      @State private var legacyRoute: DiscoverRoute?
      @State private var recommendationActionLoading: String?
@@ -5221,10 +5221,12 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +    @State private var listeningModeLoading: String?
 +    /// 0.0.95：网易云首页官方入口图标
 +    @ObservedObject private var officialIcons = OfficialHomeIcons.shared
++    /// 0.0.113：猜你喜欢卡片封面（= 猜你喜欢歌单第一首的封面）
++    @ObservedObject private var guessFeed = GuessFeedStore.shared
      @State private var showHomePlatformMenu = false
      /// 汽水音乐推荐板块的强制刷新令牌（它是首页的平台之一，内嵌渲染）。
      @State private var qishuiRefreshToken = 0
-@@ -92,8 +100,8 @@
+@@ -92,8 +102,8 @@
  
      @State private var qqTopLists: [QQTopInfo] = []
      @State private var kugouTopLists: [KugouTopInfo] = []
@@ -5235,7 +5237,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      /// 排行榜展开状态：收起显示前 3，展开显示前 10
      @State private var ranksExpanded = false
      /// 歌单广场展开状态：收起显示前 6，展开显示全部
-@@ -200,7 +208,7 @@
+@@ -200,7 +210,7 @@
                                              .sectionEntrance(delay: 0.08)
                                      }
                                  case "排行榜":
@@ -5244,11 +5246,17 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                                  default:
                                      EmptyView()
                                  }
-@@ -220,14 +228,14 @@
-                 // 推荐页下拉刷新：重新拉取当前平台主页内容
-                 await load(force: true)
+@@ -217,17 +227,18 @@
              }
+             .sonicoveScrollIndicatorsHidden()
+             .sonicovePullToRefresh {
+-                // 推荐页下拉刷新：重新拉取当前平台主页内容
++                // 推荐页下拉刷新：重新拉取当前平台主页内容（猜你喜欢连同封面一起重算）
+                 await load(force: true)
+-            }
 -            .overlay(alignment: .topLeading) {
++                await guessFeed.loadIfNeeded(for: source, force: true)
++            }
 +            .overlay(alignment: .topTrailing) {
                  if showHomePlatformMenu {
 -                    ZStack(alignment: .topLeading) {
@@ -5262,7 +5270,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                              SonicovePlatformMenu(
                                  providers: homeProviders,
                                  current: source,
-@@ -238,13 +246,16 @@
+@@ -238,13 +249,20 @@
                                  onDismiss: { closeHomePlatformMenu() }
                              )
                          }
@@ -5277,10 +5285,14 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +            }
 +            .task(id: "official-home-icons") {
 +                await officialIcons.loadNeteaseIfNeeded()
++            }
++            .task(id: "guess-cover-\(source.rawValue)") {
++                guard !homeRenderingPaused else { return }
++                await guessFeed.loadIfNeeded(for: source)
              }
              .task(id: "\(source.rawValue)-\(homeRenderingPaused)-\(homeReloadToken)") {
                  guard !homeRenderingPaused else { return }
-@@ -357,6 +368,23 @@
+@@ -357,6 +375,23 @@
              }
                  .environmentObject(player)
                  .environmentObject(auth)
@@ -5304,7 +5316,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
          }
      }
  
-@@ -371,28 +399,24 @@
+@@ -371,28 +406,24 @@
      /// 顶部问候区：大标题 + 刷新按钮
      private var header: some View {
          VStack(alignment: .leading, spacing: 14) {
@@ -5342,7 +5354,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              HStack(alignment: .center) {
                  VStack(alignment: .leading, spacing: 6) {
                      VStack(alignment: .leading, spacing: 2) {
-@@ -465,13 +489,13 @@
+@@ -465,13 +496,13 @@
                  }
                  Spacer(minLength: 0)
              }
@@ -5358,7 +5370,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      private var homePlatformChip: some View {
          Button {
              SonicoveHaptics.tap()
-@@ -490,35 +514,6 @@
+@@ -490,35 +521,6 @@
          withAnimation(.easeOut(duration: 0.16)) {
              showHomePlatformMenu = false
          }
@@ -5394,7 +5406,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      /// 平台选择（网易云 / QQ音乐 / 酷狗音乐，样式与搜索页一致）
-@@ -776,38 +771,31 @@
+@@ -776,38 +778,31 @@
          .padding(7)
      }
  
@@ -5445,7 +5457,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      /// 每平台排行榜最多 10 个（收起只显示前 3，展开显示前 10）
-@@ -830,55 +818,222 @@
+@@ -830,55 +825,225 @@
          case .netease: return !topLists.isEmpty
          case .qq: return !qqTopLists.isEmpty
          case .kugou: return !kugouTopLists.isEmpty
@@ -5493,8 +5505,10 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +            items.append(modeItem(rising))
 +        }
 +        if !modes.isEmpty {
-+            // 猜你喜欢：跟每日推荐一样显示歌曲封面，图上居中心写半透明「猜你喜欢」
-+            let guessCover = dailySongs.dropFirst().first?.coverURL ?? dailySongs.first?.coverURL
++            // 猜你喜欢：封面 = 猜你喜欢歌单第一首歌曲的封面（未取到前先用每日推荐封面兜底），图上居中心写半透明「猜你喜欢」
++            let guessCover = guessFeed.covers[source.rawValue]
++                ?? dailySongs.dropFirst().first?.coverURL
++                ?? dailySongs.first?.coverURL
 +            items.append(OfficialBoardItem(
 +                id: "guess",
 +                title: "猜你喜欢",
@@ -5696,7 +5710,8 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +        listeningModeLoading = "guess"
 +        defer { listeningModeLoading = nil }
 +        let currentSource = source
-+        let songs = await PlatformGuessFeed.songs(for: currentSource)
++        // 0.0.113：优先用卡片封面同一批缓存（第一首 = 封面那首）
++        let songs = await guessFeed.songs(for: currentSource)
 +        guard source == currentSource else { return }
 +        guard !songs.isEmpty else {
 +            ToastCenter.shared.show("「猜你喜欢」暂时没有歌曲")
@@ -5712,7 +5727,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      private func rankRailCard(name: String, coverURL: URL?, action: @escaping () -> Void) -> some View {
-@@ -929,22 +1084,9 @@
+@@ -929,22 +1094,9 @@
                      .font(SonicoveFont.appFont(13, .medium))
                      .foregroundStyle(Color.sonicoveComment)
                  Spacer(minLength: 8)
@@ -5737,7 +5752,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              }
              VStack(spacing: 0) {
                  ForEach(Array(dailySongs.enumerated()), id: \.element.identityKey) { index, song in
-@@ -967,51 +1109,11 @@
+@@ -967,51 +1119,11 @@
      }
  
      private func recommendSongRow(index: Int, song: Song) -> some View {
@@ -5792,7 +5807,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      // MARK: - 排行榜（竖排行列表）
-@@ -1995,10 +2097,139 @@
+@@ -1995,10 +2107,139 @@
          playlistsExpanded = false
      }
  
@@ -5932,7 +5947,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
          guard !homeRenderingPaused else { return }
          // 汽水音乐由内嵌的 QishuiDiscoverView 自行加载，这里只负责传递刷新信号。
          if source == .qishui {
-@@ -2213,15 +2444,18 @@
+@@ -2213,15 +2454,18 @@
              songs = (try? await QishuiService.searchSongs(keyword: keyword, limit: 30)) ?? []
          }
          guard !songs.isEmpty, platform == source else { return }
@@ -5956,7 +5971,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
          if let hot = try? await NetEaseAPI.shared.search(keyword: "热门歌曲", limit: 30), !hot.isEmpty {
              return hot
          }
-@@ -2233,7 +2467,8 @@
+@@ -2233,7 +2477,8 @@
          snapshot.savedAt = Date()
          switch source {
          case .qq:
@@ -5966,7 +5981,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              async let b: [QQTopInfo] = (try? await QQMusicAPI.shared.topLists()) ?? []
              async let c: [Album] = (try? await QQMusicAPI.shared.newAlbums(limit: 18)) ?? []
              async let d: [Artist] = (try? await QQMusicAPI.shared.topArtists(limit: 18)) ?? []
-@@ -2257,8 +2492,8 @@
+@@ -2257,8 +2502,8 @@
              snapshot.topArtists = artists
              snapshot.personalized = playlists
          case .kugou:
@@ -5977,7 +5992,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              async let albums: [Album] = (try? await KugouMusicAPI.shared.newAlbums(limit: 18)) ?? []
              async let artists: [Artist] = (try? await KugouMusicAPI.shared.topArtists(limit: 18)) ?? []
              async let playlists: [Playlist] = (try? await KugouMusicAPI.shared.recommendPlaylists(limit: 18)) ?? []
-@@ -2274,15 +2509,13 @@
+@@ -2274,15 +2519,13 @@
          case .kuwo, .migu:
              // 酷我 / 咪咕 没有聚合首页接口：用热门歌曲 + 热门歌单把首页填满。
              if source == .kuwo {
@@ -5995,7 +6010,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  async let lists: [Playlist] = (try? await AdditionalCatalogSearchAPI.searchMiguPlaylists(
                      keyword: sonicoveLocalized("热门", "Hot"), limit: 18)) ?? []
                  snapshot.dailySongs = await daily
-@@ -2290,13 +2523,6 @@
+@@ -2290,13 +2533,6 @@
              }
          }
          return snapshot
@@ -6009,7 +6024,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      @MainActor
-@@ -2357,7 +2583,8 @@
+@@ -2357,7 +2593,8 @@
                      title: name,
                      subtitle: "QQ音乐",
                      countText: "\(tracks.count) 首",
@@ -6019,7 +6034,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2377,14 +2604,14 @@
+@@ -2377,14 +2614,14 @@
      }
  
      @MainActor
@@ -6036,7 +6051,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2471,6 +2698,7 @@
+@@ -2471,6 +2708,7 @@
                      }
                      .sonicoveScrollContentBackgroundHidden()
                      .listStyle(.plain)
@@ -6044,7 +6059,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  }
              }
              }
-@@ -2618,27 +2846,13 @@
+@@ -2618,27 +2856,13 @@
          defer { isRefreshing = false }
  
          do {
@@ -6076,7 +6091,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              }
              guard !refreshed.isEmpty else { throw SonicoveDailyRecommendError.empty }
              displayedSongs = refreshed
-@@ -2704,7 +2918,8 @@
+@@ -2704,7 +2928,8 @@
                      title: sonicoveChartName(topList.name),
                      subtitle: "网易云音乐",
                      countText: "\(tracks.count) 首 · \(sonicoveChartSubtitle(topList.updateFrequency))",
@@ -6086,7 +6101,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2750,14 +2965,14 @@
+@@ -2750,14 +2975,14 @@
      }
  
      @MainActor
@@ -6103,7 +6118,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2824,7 +3039,8 @@
+@@ -2824,7 +3049,8 @@
                      title: topList.name,
                      subtitle: "酷狗音乐",
                      countText: "\(tracks.count) 首",
@@ -6113,7 +6128,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2873,14 +3089,14 @@
+@@ -2873,14 +3099,14 @@
      }
  
      @MainActor
@@ -6130,7 +6145,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2888,7 +3104,7 @@
+@@ -2888,7 +3114,7 @@
              errorMessage = nil
          }
          do {
@@ -6139,7 +6154,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              if !songs.isEmpty {
                  tracks = songs
                  cache.save(songs, for: cacheKey)
-@@ -3218,3 +3434,114 @@
+@@ -3218,3 +3444,114 @@
          return output
      }
  }
@@ -6741,7 +6756,7 @@ diff --git a/Sonicove/GuessRecommendation.swift b/Sonicove/GuessRecommendation.s
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/GuessRecommendation.swift
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,429 @@
 +import Foundation
 +
 +/// 0.0.112：本地「猜你喜欢」推荐引擎（网易云 / QQ / 酷狗 / 酷我 / 咪咕 5 个平台共用）。
@@ -7115,6 +7130,60 @@ new file mode 100644
 +        case .qishui:
 +            return []
 +        }
++    }
++}
++
++
++/// 0.0.113：「猜你喜欢」结果缓存 + 卡片封面。
++/// 卡片封面 = 猜你喜欢歌单第一首歌曲的封面；点开卡片时复用同一批缓存（保证封面和第一首一致）。
++final class GuessFeedStore: ObservableObject {
++    static let shared = GuessFeedStore()
++
++    /// 平台 rawValue → 猜你喜欢第一首的封面
++    @Published private(set) var covers: [String: URL] = [:]
++
++    private var cache: [String: (songs: [Song], at: Date)] = [:]
++    private let ttl: TimeInterval = 300
++
++    private init() {}
++
++    private func freshSongs(for source: SearchProvider) -> [Song]? {
++        guard let entry = cache[source.rawValue],
++              Date().timeIntervalSince(entry.at) < ttl,
++              !entry.songs.isEmpty else { return nil }
++        return entry.songs
++    }
++
++    @MainActor
++    private func store(_ songs: [Song], for source: SearchProvider) {
++        guard !songs.isEmpty else { return }
++        cache[source.rawValue] = (songs, Date())
++        if let cover = songs.first?.coverURL {
++            covers[source.rawValue] = cover
++        }
++    }
++
++    @MainActor
++    private func fetch(for source: SearchProvider) async -> [Song] {
++        guard source != .qishui else { return [] }
++        let songs = await PlatformGuessFeed.songs(for: source)
++        store(songs, for: source)
++        return songs
++    }
++
++    /// 卡片封面预取：已有新鲜缓存就直接用
++    @MainActor
++    func loadIfNeeded(for source: SearchProvider, force: Bool = false) async {
++        guard source != .qishui else { return }
++        if !force, freshSongs(for: source) != nil { return }
++        _ = await fetch(for: source)
++    }
++
++    /// 点开「猜你喜欢」：新鲜缓存优先（保证和卡片封面同一批歌）
++    @MainActor
++    func songs(for source: SearchProvider) async -> [Song] {
++        if let cached = freshSongs(for: source) { return cached }
++        return await fetch(for: source)
 +    }
 +}
 diff --git a/Sonicove/ImageFileCache.swift b/Sonicove/ImageFileCache.swift
@@ -16761,8 +16830,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.112"
-+        CURRENT_PROJECT_VERSION: "112"
++        MARKETING_VERSION: "0.0.113"
++        CURRENT_PROJECT_VERSION: "113"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
