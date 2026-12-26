@@ -5326,7 +5326,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
  }
  
  struct DiscoverView: View {
-@@ -29,6 +33,14 @@
+@@ -29,6 +33,16 @@
      @State private var navigationPath: [DiscoverRoute] = []
      @State private var legacyRoute: DiscoverRoute?
      @State private var recommendationActionLoading: String?
@@ -5338,10 +5338,12 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +    @ObservedObject private var guessFeed = GuessFeedStore.shared
 +    /// 0.0.114：官方排行榜卡片封面（= 各榜单第一首歌曲的封面）
 +    @ObservedObject private var chartCovers = ChartCoverStore.shared
++    /// 0.0.120：封面叠字自适应颜色（按封面亮度选白字 / 深字）
++    @ObservedObject private var coverTones = SonicoveCoverToneStore.shared
      @State private var showHomePlatformMenu = false
      /// 汽水音乐推荐板块的强制刷新令牌（它是首页的平台之一，内嵌渲染）。
      @State private var qishuiRefreshToken = 0
-@@ -92,8 +104,8 @@
+@@ -92,8 +106,8 @@
  
      @State private var qqTopLists: [QQTopInfo] = []
      @State private var kugouTopLists: [KugouTopInfo] = []
@@ -5352,7 +5354,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      /// 排行榜展开状态：收起显示前 3，展开显示前 10
      @State private var ranksExpanded = false
      /// 歌单广场展开状态：收起显示前 6，展开显示全部
-@@ -200,7 +212,7 @@
+@@ -200,7 +214,7 @@
                                              .sectionEntrance(delay: 0.08)
                                      }
                                  case "排行榜":
@@ -5361,7 +5363,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                                  default:
                                      EmptyView()
                                  }
-@@ -217,17 +229,18 @@
+@@ -217,17 +231,18 @@
              }
              .sonicoveScrollIndicatorsHidden()
              .sonicovePullToRefresh {
@@ -5385,7 +5387,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                              SonicovePlatformMenu(
                                  providers: homeProviders,
                                  current: source,
-@@ -238,13 +251,24 @@
+@@ -238,13 +253,24 @@
                                  onDismiss: { closeHomePlatformMenu() }
                              )
                          }
@@ -5411,7 +5413,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              }
              .task(id: "\(source.rawValue)-\(homeRenderingPaused)-\(homeReloadToken)") {
                  guard !homeRenderingPaused else { return }
-@@ -357,6 +381,23 @@
+@@ -357,6 +383,23 @@
              }
                  .environmentObject(player)
                  .environmentObject(auth)
@@ -5435,7 +5437,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
          }
      }
  
-@@ -371,28 +412,24 @@
+@@ -371,28 +414,24 @@
      /// 顶部问候区：大标题 + 刷新按钮
      private var header: some View {
          VStack(alignment: .leading, spacing: 14) {
@@ -5473,7 +5475,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              HStack(alignment: .center) {
                  VStack(alignment: .leading, spacing: 6) {
                      VStack(alignment: .leading, spacing: 2) {
-@@ -465,13 +502,13 @@
+@@ -465,13 +504,13 @@
                  }
                  Spacer(minLength: 0)
              }
@@ -5489,7 +5491,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      private var homePlatformChip: some View {
          Button {
              SonicoveHaptics.tap()
-@@ -490,35 +527,6 @@
+@@ -490,35 +529,6 @@
          withAnimation(.easeOut(duration: 0.16)) {
              showHomePlatformMenu = false
          }
@@ -5525,7 +5527,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      /// 平台选择（网易云 / QQ音乐 / 酷狗音乐，样式与搜索页一致）
-@@ -776,38 +784,31 @@
+@@ -776,38 +786,31 @@
          .padding(7)
      }
  
@@ -5576,7 +5578,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      /// 每平台排行榜最多 10 个（收起只显示前 3，展开显示前 10）
-@@ -830,55 +831,288 @@
+@@ -830,55 +833,290 @@
          case .netease: return !topLists.isEmpty
          case .qq: return !qqTopLists.isEmpty
          case .kugou: return !kugouTopLists.isEmpty
@@ -5859,11 +5861,12 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +                .foregroundStyle(Color.sonicoveLabel.opacity(0.92))
 +                .opacity(listeningModeLoading == item.id ? 0.35 : 1)
 +                if let overlayText = item.overlayText {
-+                    // 0.0.119：不加胶囊，只把字调亮（纯白 + 轻阴影）更清楚
++                    // 0.0.120：叠字颜色按封面亮度自适应 —— 亮封面用深字，暗封面用白字
++                    let darkText = coverTones.prefersDarkText(for: item.iconURL) ?? false
 +                    Text(overlayText)
 +                        .font(SonicoveFont.appFont(14, .heavy))
-+                        .foregroundStyle(.white.opacity(0.96))
-+                        .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
++                        .foregroundStyle(darkText ? Color.black.opacity(0.86) : Color.white.opacity(0.96))
++                        .shadow(color: darkText ? Color.white.opacity(0.35) : Color.black.opacity(0.3), radius: 2, y: 1)
 +                        .lineLimit(1)
 +                        .minimumScaleFactor(0.6)
 +                        .frame(width: 84)
@@ -5882,6 +5885,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +        }
 +        .buttonStyle(GlassPressButtonStyle(scale: 0.97))
 +        .accessibilityLabel(item.title)
++        .task(id: item.iconURL) { await coverTones.resolve(item.iconURL) }
 +    }
 +
 +    /// 0.0.111：猜你喜欢 = 各平台官方个性化推荐（网易云私人 FM / QQ 雷达猜你喜欢 / 酷狗私人漫游 / 酷我官方推荐歌单 / 咪咕为你精选）
@@ -5909,7 +5913,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      private func rankRailCard(name: String, coverURL: URL?, action: @escaping () -> Void) -> some View {
-@@ -929,22 +1163,9 @@
+@@ -929,22 +1167,9 @@
                      .font(SonicoveFont.appFont(13, .medium))
                      .foregroundStyle(Color.sonicoveComment)
                  Spacer(minLength: 8)
@@ -5934,7 +5938,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              }
              VStack(spacing: 0) {
                  ForEach(Array(dailySongs.enumerated()), id: \.element.identityKey) { index, song in
-@@ -967,51 +1188,11 @@
+@@ -967,51 +1192,11 @@
      }
  
      private func recommendSongRow(index: Int, song: Song) -> some View {
@@ -5989,7 +5993,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      // MARK: - 排行榜（竖排行列表）
-@@ -1995,10 +2176,148 @@
+@@ -1995,10 +2180,148 @@
          playlistsExpanded = false
      }
  
@@ -6138,7 +6142,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
          guard !homeRenderingPaused else { return }
          // 汽水音乐由内嵌的 QishuiDiscoverView 自行加载，这里只负责传递刷新信号。
          if source == .qishui {
-@@ -2213,15 +2532,18 @@
+@@ -2213,15 +2536,18 @@
              songs = (try? await QishuiService.searchSongs(keyword: keyword, limit: 30)) ?? []
          }
          guard !songs.isEmpty, platform == source else { return }
@@ -6162,7 +6166,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
          if let hot = try? await NetEaseAPI.shared.search(keyword: "热门歌曲", limit: 30), !hot.isEmpty {
              return hot
          }
-@@ -2233,7 +2555,8 @@
+@@ -2233,7 +2559,8 @@
          snapshot.savedAt = Date()
          switch source {
          case .qq:
@@ -6172,7 +6176,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              async let b: [QQTopInfo] = (try? await QQMusicAPI.shared.topLists()) ?? []
              async let c: [Album] = (try? await QQMusicAPI.shared.newAlbums(limit: 18)) ?? []
              async let d: [Artist] = (try? await QQMusicAPI.shared.topArtists(limit: 18)) ?? []
-@@ -2257,8 +2580,8 @@
+@@ -2257,8 +2584,8 @@
              snapshot.topArtists = artists
              snapshot.personalized = playlists
          case .kugou:
@@ -6183,7 +6187,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              async let albums: [Album] = (try? await KugouMusicAPI.shared.newAlbums(limit: 18)) ?? []
              async let artists: [Artist] = (try? await KugouMusicAPI.shared.topArtists(limit: 18)) ?? []
              async let playlists: [Playlist] = (try? await KugouMusicAPI.shared.recommendPlaylists(limit: 18)) ?? []
-@@ -2274,15 +2597,13 @@
+@@ -2274,15 +2601,13 @@
          case .kuwo, .migu:
              // 酷我 / 咪咕 没有聚合首页接口：用热门歌曲 + 热门歌单把首页填满。
              if source == .kuwo {
@@ -6201,7 +6205,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  async let lists: [Playlist] = (try? await AdditionalCatalogSearchAPI.searchMiguPlaylists(
                      keyword: sonicoveLocalized("热门", "Hot"), limit: 18)) ?? []
                  snapshot.dailySongs = await daily
-@@ -2290,13 +2611,6 @@
+@@ -2290,13 +2615,6 @@
              }
          }
          return snapshot
@@ -6215,7 +6219,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      @MainActor
-@@ -2357,7 +2671,8 @@
+@@ -2357,7 +2675,8 @@
                      title: name,
                      subtitle: "QQ音乐",
                      countText: "\(tracks.count) 首",
@@ -6225,7 +6229,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2377,14 +2692,14 @@
+@@ -2377,14 +2696,14 @@
      }
  
      @MainActor
@@ -6242,7 +6246,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2471,6 +2786,7 @@
+@@ -2471,6 +2790,7 @@
                      }
                      .sonicoveScrollContentBackgroundHidden()
                      .listStyle(.plain)
@@ -6250,7 +6254,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  }
              }
              }
-@@ -2618,27 +2934,13 @@
+@@ -2618,27 +2938,13 @@
          defer { isRefreshing = false }
  
          do {
@@ -6282,7 +6286,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              }
              guard !refreshed.isEmpty else { throw SonicoveDailyRecommendError.empty }
              displayedSongs = refreshed
-@@ -2704,7 +3006,8 @@
+@@ -2704,7 +3010,8 @@
                      title: sonicoveChartName(topList.name),
                      subtitle: "网易云音乐",
                      countText: "\(tracks.count) 首 · \(sonicoveChartSubtitle(topList.updateFrequency))",
@@ -6292,7 +6296,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2750,14 +3053,14 @@
+@@ -2750,14 +3057,14 @@
      }
  
      @MainActor
@@ -6309,7 +6313,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2824,7 +3127,8 @@
+@@ -2824,7 +3131,8 @@
                      title: topList.name,
                      subtitle: "酷狗音乐",
                      countText: "\(tracks.count) 首",
@@ -6319,7 +6323,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2873,14 +3177,14 @@
+@@ -2873,14 +3181,14 @@
      }
  
      @MainActor
@@ -6336,7 +6340,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2888,7 +3192,7 @@
+@@ -2888,7 +3196,7 @@
              errorMessage = nil
          }
          do {
@@ -6345,7 +6349,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              if !songs.isEmpty {
                  tracks = songs
                  cache.save(songs, for: cacheKey)
-@@ -3218,3 +3522,114 @@
+@@ -3218,3 +3526,114 @@
          return output
      }
  }
@@ -10133,6 +10137,126 @@ diff --git a/Sonicove/OnboardingView.swift b/Sonicove/OnboardingView.swift
              }
              .font(SonicoveFont.appFont(13))
              .foregroundStyle(Color.sonicoveSecondary)
+diff --git a/Sonicove/OverlayTone.swift b/Sonicove/OverlayTone.swift
+new file mode 100644
+--- /dev/null
++++ b/Sonicove/OverlayTone.swift
+@@ -0,0 +1,115 @@
++//
++//  OverlayTone.swift
++//  Sonicove
++//
++//  0.0.120：叠在封面上的文字自适应颜色 —— 按封面中心区域平均亮度决定用白字还是深色字。
++//
++
++import SwiftUI
++import UIKit
++
++final class SonicoveCoverToneStore: ObservableObject {
++    static let shared = SonicoveCoverToneStore()
++
++    /// url → true 表示封面偏亮，叠字应改用深色字
++    @Published private(set) var prefersDark: [URL: Bool] = [:]
++
++    private var resolving = Set<URL>()
++    private let defaultsKey = "sonicove.cover.tone.v1"
++    /// 平均亮度高于它就用深字（0 = 黑，1 = 白）
++    private let threshold = 0.64
++
++    private init() {
++        if let data = UserDefaults.standard.data(forKey: defaultsKey),
++           let decoded = try? JSONDecoder().decode([String: Bool].self, from: data) {
++            var map: [URL: Bool] = [:]
++            for (key, value) in decoded {
++                if let url = URL(string: key) { map[url] = value }
++            }
++            prefersDark = map
++        }
++    }
++
++    @MainActor
++    func prefersDarkText(for url: URL?) -> Bool? {
++        guard let url else { return nil }
++        return prefersDark[url]
++    }
++
++    /// 封面图（RemoteIconStore，卡片自身已经在加载）到手后算中心区亮度；
++    /// 先等卡片自己把图下下来（轮询内存缓存），实在没有才兜底自己拉一次，避免重复请求。
++    @MainActor
++    func resolve(_ url: URL?) async {
++        guard let url, prefersDark[url] == nil, !resolving.contains(url) else { return }
++        resolving.insert(url)
++        defer { resolving.remove(url) }
++        var image = await Task.detached(priority: .utility) { () -> UIImage? in
++            RemoteIconStore.shared.cachedImage(for: url)
++        }.value
++        if image == nil {
++            for _ in 0..<12 {
++                try? await Task.sleep(nanoseconds: 250_000_000)
++                if Task.isCancelled { return }
++                image = await Task.detached(priority: .utility) { () -> UIImage? in
++                    RemoteIconStore.shared.cachedImage(for: url)
++                }.value
++                if image != nil { break }
++            }
++        }
++        if image == nil {
++            image = await RemoteIconStore.shared.image(for: url)
++        }
++        guard let image, !Task.isCancelled,
++              let dark = Self.prefersDarkText(for: image, threshold: threshold) else { return }
++        prefersDark[url] = dark
++        persist()
++    }
++
++    private func persist() {
++        var map: [String: Bool] = [:]
++        for (url, value) in prefersDark { map[url.absoluteString] = value }
++        if let data = try? JSONEncoder().encode(map) {
++            UserDefaults.standard.set(data, forKey: defaultsKey)
++        }
++    }
++
++    /// 取封面中间区域（叠字所在）平均亮度：亮 → 该用深字，暗 → 该用白字
++    static func prefersDarkText(for image: UIImage, threshold: Double) -> Bool? {
++        guard let cg = image.cgImage else { return nil }
++        let w = cg.width
++        let h = cg.height
++        guard w > 0, h > 0 else { return nil }
++        let cropRect = CGRect(
++            x: CGFloat(w) * 0.15,
++            y: CGFloat(h) * 0.26,
++            width: CGFloat(w) * 0.70,
++            height: CGFloat(h) * 0.46
++        ).integral
++        let region = cg.cropping(to: cropRect) ?? cg
++        let side = 8
++        var pixels = [UInt8](repeating: 0, count: side * side * 4)
++        guard let ctx = CGContext(
++            data: &pixels,
++            width: side,
++            height: side,
++            bitsPerComponent: 8,
++            bytesPerRow: side * 4,
++            space: CGColorSpaceCreateDeviceRGB(),
++            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
++        ) else { return nil }
++        ctx.interpolationQuality = .medium
++        ctx.draw(region, in: CGRect(x: 0, y: 0, width: side, height: side))
++        var sum = 0.0
++        var count = 0.0
++        for i in stride(from: 0, to: pixels.count, by: 4) {
++            if pixels[i + 3] < 40 { continue }
++            let r = Double(pixels[i]) / 255
++            let g = Double(pixels[i + 1]) / 255
++            let b = Double(pixels[i + 2]) / 255
++            sum += 0.299 * r + 0.587 * g + 0.114 * b
++            count += 1
++        }
++        guard count > 0 else { return nil }
++        return (sum / count) > threshold
++    }
++}
 diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenceStore.swift
 --- a/Sonicove/PlatformPreferenceStore.swift
 +++ b/Sonicove/PlatformPreferenceStore.swift
@@ -14209,7 +14333,7 @@ diff --git a/Sonicove/Qishui/QishuiBridge.swift b/Sonicove/Qishui/QishuiBridge.s
 diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDiscoverView.swift
 --- a/Sonicove/Qishui/QishuiDiscoverView.swift
 +++ b/Sonicove/Qishui/QishuiDiscoverView.swift
-@@ -10,11 +10,14 @@
+@@ -10,11 +10,16 @@
  //
  
  import SwiftUI
@@ -14221,10 +14345,12 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
      @ObservedObject private var account = QishuiAccountStore.shared
 +    /// 0.0.115：汽水听歌模式卡片封面（= 该模式推荐流第一首歌的封面）
 +    @ObservedObject private var qishuiSceneCovers = QishuiSceneCoverStore.shared
++    /// 0.0.120：封面叠字自适应颜色（按封面亮度选白字 / 深字）
++    @ObservedObject private var coverTones = SonicoveCoverToneStore.shared
  
      /// true：作为首页「推荐」板块内嵌渲染（不再自带滚动容器与导航标题）。
      var embedded: Bool = false
-@@ -46,6 +49,7 @@
+@@ -46,6 +51,7 @@
                          .padding(.horizontal, contentInset)
                          .padding(.top, 8)
                  }
@@ -14232,7 +14358,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
                  .background(GlassBackdrop())
                  .navigationTitle(sonicoveLocalized("推荐", "Recommend"))
                  .navigationBarTitleDisplayMode(.inline)
-@@ -64,9 +68,7 @@
+@@ -64,9 +70,7 @@
  
      private var content: some View {
          LazyVStack(alignment: .leading, spacing: 22) {
@@ -14243,7 +14369,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
                  platformCapsule
              }
              listeningModes
-@@ -124,14 +126,7 @@
+@@ -124,14 +128,7 @@
          }
      }
  
@@ -14259,7 +14385,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
      private var accountButton: some View {
              Button {
                  if account.isLoggedIn {
-@@ -170,19 +165,39 @@
+@@ -170,19 +167,41 @@
                          Button {
                              Task { await playScene(scene) }
                          } label: {
@@ -14273,9 +14399,11 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
 -                                    .lineLimit(2)
 -                                    .multilineTextAlignment(.leading)
 +                            // 0.0.115：封面 = 该模式推荐流第一首歌的封面；
-+                            // 模式名 + 小图标跟「每日推荐」卡片一样做半透明叠在封面中心
++                            // 0.0.120：模式名 + 小图标叠在封面中心，颜色按封面亮度自适应（亮封面深字 / 暗封面白字）
++                            let cover = qishuiSceneCovers.covers[scene.mode]
++                            let darkText = coverTones.prefersDarkText(for: cover) ?? false
 +                            ZStack {
-+                                if let cover = qishuiSceneCovers.covers[scene.mode] {
++                                if let cover {
 +                                    RemoteIconView(url: cover, systemName: "waveform", size: 108, template: false)
 +                                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 +                                } else {
@@ -14283,7 +14411,6 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
 +                                        .fill(Color.sonicoveGlassFill)
 +                                        .frame(width: 108, height: 108)
 +                                }
-+                                // 0.0.119：不加胶囊，只把字 / 小图标调亮（纯白 + 轻阴影）更清楚
 +                                VStack(spacing: 3) {
 +                                    RemoteIconView(
 +                                        url: scene.iconURL ?? QishuiGlyphs.icon(scene.title),
@@ -14291,12 +14418,12 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
 +                                        size: 18,
 +                                        template: true
 +                                    )
-+                                    .foregroundStyle(.white.opacity(0.96))
-+                                    .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
++                                    .foregroundStyle(darkText ? Color.black.opacity(0.86) : Color.white.opacity(0.96))
++                                    .shadow(color: darkText ? Color.white.opacity(0.35) : Color.black.opacity(0.3), radius: 2, y: 1)
 +                                    Text(scene.title)
 +                                        .font(SonicoveFont.appFont(14, .heavy))
-+                                        .foregroundStyle(.white.opacity(0.96))
-+                                        .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
++                                        .foregroundStyle(darkText ? Color.black.opacity(0.86) : Color.white.opacity(0.96))
++                                        .shadow(color: darkText ? Color.white.opacity(0.35) : Color.black.opacity(0.3), radius: 2, y: 1)
 +                                        .lineLimit(1)
 +                                        .minimumScaleFactor(0.6)
 +                                }
@@ -14308,10 +14435,11 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
 -                            .background { SonicoveGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)) }
 +                            .frame(width: 108, height: 108)
 +                            .frame(maxWidth: .infinity)
++                            .task(id: cover) { await coverTones.resolve(cover) }
                          }
                          .buttonStyle(GlassPressButtonStyle(scale: 0.97))
                      }
-@@ -224,33 +239,24 @@
+@@ -224,33 +243,24 @@
                  refreshToken = UUID()
              }
              ForEach(Array(chartSongs.prefix(20).enumerated()), id: \.element.identityKey) { index, song in
@@ -14361,7 +14489,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
              }
          }
      }
-@@ -311,21 +317,11 @@
+@@ -311,21 +321,11 @@
          }
      }
  
@@ -14387,7 +14515,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
      }
  
      private var placeholderCover: some View {
-@@ -345,6 +341,15 @@
+@@ -345,6 +345,15 @@
          errorText = nil
          defer { isLoading = false }
  
@@ -14403,7 +14531,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
          do {
              charts = try await QishuiService.charts()
              if let first = charts.first {
-@@ -357,12 +362,6 @@
+@@ -357,12 +366,6 @@
          }
  
          recommended = (try? await QishuiService.recommendedPlaylists(limit: 12)) ?? []
@@ -14416,7 +14544,7 @@ diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDi
      }
  
      private func loadChart(_ chart: Playlist) async {
-@@ -387,15 +386,88 @@
+@@ -387,15 +390,88 @@
  
      private func playScene(_ scene: QishuiListeningScene) async {
          do {
@@ -17368,8 +17496,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.119"
-+        CURRENT_PROJECT_VERSION: "119"
++        MARKETING_VERSION: "0.0.120"
++        CURRENT_PROJECT_VERSION: "120"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
