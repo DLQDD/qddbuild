@@ -12778,8 +12778,16 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
              }
          }
          .frame(maxWidth: 400)
-@@ -286,6 +295,13 @@
+@@ -281,11 +290,19 @@
+             Label(title, systemImage: icon)
+                 .font(SonicoveFont.appFont(12, .semibold))
+                 .foregroundStyle(.white.opacity(0.9))
+-                .padding(.horizontal, 12)
+-                .frame(minHeight: 44)
++                .padding(.horizontal, 9)
++                .padding(.vertical, 6)
                  .background(.white.opacity(0.12), in: Capsule())
++                .contentShape(Capsule())
          }
          .buttonStyle(RecordModePressButtonStyle())
 +    }
@@ -12792,7 +12800,7 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
      }
  
      private var sourceName: String {
-@@ -306,12 +322,16 @@
+@@ -306,12 +323,16 @@
                  player.togglePlayMode()
              }
              .frame(maxWidth: .infinity)
@@ -12809,7 +12817,7 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
              Button {
                  withAnimation(.easeInOut(duration: 0.22)) {
                      showQueue.toggle()
-@@ -328,16 +348,20 @@
+@@ -328,16 +349,20 @@
              }
              .buttonStyle(RecordModePressButtonStyle())
                  .frame(maxWidth: .infinity)
@@ -12830,7 +12838,7 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
          }
          .foregroundStyle(.white)
      }
-@@ -424,7 +448,9 @@
+@@ -424,7 +449,9 @@
              lyrics: lyrics,
              primary: .white,
              secondary: .white.opacity(0.58),
@@ -15324,8 +15332,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.104"
-+        CURRENT_PROJECT_VERSION: "104"
++        MARKETING_VERSION: "0.0.105"
++        CURRENT_PROJECT_VERSION: "105"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
