@@ -5049,7 +5049,16 @@ diff --git a/Sonicove/CoverBlurBackground.swift b/Sonicove/CoverBlurBackground.s
 diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 --- a/Sonicove/DiscoverView.swift
 +++ b/Sonicove/DiscoverView.swift
-@@ -29,6 +29,10 @@
+@@ -9,6 +9,8 @@
+     case qqTopList(QQTopInfo)
+     case kugouTopList(KugouTopInfo)
+     case dailySongs([Song])
++    /// 0.0.106：听歌模式「热歌 / 飙升 / 新歌」打开的榜单曲目页
++    case platformChart(title: String, subtitle: String, coverURL: URL?, songs: [Song])
+ }
+ 
+ struct DiscoverView: View {
+@@ -29,6 +31,10 @@
      @State private var navigationPath: [DiscoverRoute] = []
      @State private var legacyRoute: DiscoverRoute?
      @State private var recommendationActionLoading: String?
@@ -5060,7 +5069,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      @State private var showHomePlatformMenu = false
      /// 汽水音乐推荐板块的强制刷新令牌（它是首页的平台之一，内嵌渲染）。
      @State private var qishuiRefreshToken = 0
-@@ -174,6 +178,10 @@
+@@ -174,6 +180,10 @@
                      ScrollViewReader { proxy in
                      VStack(alignment: .leading, spacing: isNativeClean ? 34 : 26) {
                          header
@@ -5071,7 +5080,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                          if let errorMessage {
                              ErrorStateView(message: errorMessage) {
                                  Task { await load(force: true) }
-@@ -220,14 +228,14 @@
+@@ -220,14 +230,14 @@
                  // 推荐页下拉刷新：重新拉取当前平台主页内容
                  await load(force: true)
              }
@@ -5089,7 +5098,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                              SonicovePlatformMenu(
                                  providers: homeProviders,
                                  current: source,
-@@ -238,13 +246,16 @@
+@@ -238,13 +248,16 @@
                                  onDismiss: { closeHomePlatformMenu() }
                              )
                          }
@@ -5107,7 +5116,27 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              }
              .task(id: "\(source.rawValue)-\(homeRenderingPaused)-\(homeReloadToken)") {
                  guard !homeRenderingPaused else { return }
-@@ -371,28 +382,24 @@
+@@ -357,6 +370,19 @@
+             }
+                 .environmentObject(player)
+                 .environmentObject(auth)
++        case .platformChart(let title, let subtitle, let coverURL, let songs):
++            ZStack {
++                GlassBackdrop(customColor: theme.backgroundSyncAll ? theme.customBackground : nil)
++                ImmersiveSongListPage(
++                    coverURL: coverURL,
++                    title: title,
++                    subtitle: subtitle,
++                    countText: "\(songs.count) 首",
++                    songs: songs
++                )
++            }
++            .environmentObject(player)
++            .environmentObject(auth)
+         }
+     }
+ 
+@@ -371,28 +397,24 @@
      /// 顶部问候区：大标题 + 刷新按钮
      private var header: some View {
          VStack(alignment: .leading, spacing: 14) {
@@ -5145,7 +5174,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              HStack(alignment: .center) {
                  VStack(alignment: .leading, spacing: 6) {
                      VStack(alignment: .leading, spacing: 2) {
-@@ -465,13 +472,13 @@
+@@ -465,13 +487,13 @@
                  }
                  Spacer(minLength: 0)
              }
@@ -5161,7 +5190,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      private var homePlatformChip: some View {
          Button {
              SonicoveHaptics.tap()
-@@ -490,35 +497,6 @@
+@@ -490,35 +512,6 @@
          withAnimation(.easeOut(duration: 0.16)) {
              showHomePlatformMenu = false
          }
@@ -5197,7 +5226,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      /// 平台选择（网易云 / QQ音乐 / 酷狗音乐，样式与搜索页一致）
-@@ -929,22 +907,9 @@
+@@ -929,22 +922,9 @@
                      .font(SonicoveFont.appFont(13, .medium))
                      .foregroundStyle(Color.sonicoveComment)
                  Spacer(minLength: 8)
@@ -5222,7 +5251,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              }
              VStack(spacing: 0) {
                  ForEach(Array(dailySongs.enumerated()), id: \.element.identityKey) { index, song in
-@@ -967,51 +932,11 @@
+@@ -967,51 +947,11 @@
      }
  
      private func recommendSongRow(index: Int, song: Song) -> some View {
@@ -5277,7 +5306,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      // MARK: - 排行榜（竖排行列表）
-@@ -1995,10 +1920,119 @@
+@@ -1995,10 +1935,147 @@
          playlistsExpanded = false
      }
  
@@ -5294,7 +5323,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +        if !modes.isEmpty {
 +            VStack(alignment: .leading, spacing: 10) {
 +                SectionHeader(title: "听歌模式")
-+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 10)], spacing: 10) {
++                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
 +                    ForEach(modes) { mode in
 +                        Button {
 +                            Task { await performListeningMode(mode) }
@@ -5356,7 +5385,35 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +            startHeartbeatMode()
 +        case .scene(let keyword):
 +            await playPlatformScene(mode: mode, keyword: keyword)
++        case .chart(let chart):
++            await openPlatformChart(mode: mode, chart: chart)
 +        }
++    }
++
++    /// 0.0.106：听歌模式「热歌 / 飙升 / 新歌」→ 拉当前平台官方榜单曲目并打开歌曲列表
++    @MainActor
++    private func openPlatformChart(mode: PlatformListeningMode, chart: PlatformListeningMode.Chart) async {
++        guard listeningModeLoading == nil else { return }
++        listeningModeLoading = mode.id
++        defer { listeningModeLoading = nil }
++        let currentSource = source
++        let result = await PlatformListeningFeed.chart(source: currentSource, chart: chart)
++        guard source == currentSource else { return }
++        guard !result.songs.isEmpty else {
++            ToastCenter.shared.show("「\(result.title)」暂时没有歌曲")
++            SonicoveLogger.shared.log("听歌模式：平台=\(currentSource.rawValue) 榜单=\(result.title) 无歌曲", level: .warn)
++            return
++        }
++        openRoute(.platformChart(
++            title: result.title,
++            subtitle: currentSource.rawValue,
++            coverURL: result.coverURL,
++            songs: result.songs
++        ))
++        SonicoveLogger.shared.log(
++            "听歌模式：平台=\(currentSource.rawValue) 榜单=\(result.title) songs=\(result.songs.count)",
++            level: .info
++        )
 +    }
 +
 +    @MainActor
@@ -5397,7 +5454,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
          guard !homeRenderingPaused else { return }
          // 汽水音乐由内嵌的 QishuiDiscoverView 自行加载，这里只负责传递刷新信号。
          if source == .qishui {
-@@ -2357,7 +2391,8 @@
+@@ -2357,7 +2434,8 @@
                      title: name,
                      subtitle: "QQ音乐",
                      countText: "\(tracks.count) 首",
@@ -5407,7 +5464,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2377,14 +2412,14 @@
+@@ -2377,14 +2455,14 @@
      }
  
      @MainActor
@@ -5424,7 +5481,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2471,6 +2506,7 @@
+@@ -2471,6 +2549,7 @@
                      }
                      .sonicoveScrollContentBackgroundHidden()
                      .listStyle(.plain)
@@ -5432,7 +5489,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  }
              }
              }
-@@ -2704,7 +2740,8 @@
+@@ -2704,7 +2783,8 @@
                      title: sonicoveChartName(topList.name),
                      subtitle: "网易云音乐",
                      countText: "\(tracks.count) 首 · \(sonicoveChartSubtitle(topList.updateFrequency))",
@@ -5442,7 +5499,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2750,14 +2787,14 @@
+@@ -2750,14 +2830,14 @@
      }
  
      @MainActor
@@ -5459,7 +5516,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2824,7 +2861,8 @@
+@@ -2824,7 +2904,8 @@
                      title: topList.name,
                      subtitle: "酷狗音乐",
                      countText: "\(tracks.count) 首",
@@ -5469,7 +5526,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2873,14 +2911,14 @@
+@@ -2873,14 +2954,14 @@
      }
  
      @MainActor
@@ -5486,7 +5543,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2888,7 +2926,7 @@
+@@ -2888,7 +2969,7 @@
              errorMessage = nil
          }
          do {
@@ -6807,7 +6864,7 @@ diff --git a/Sonicove/ListeningModes.swift b/Sonicove/ListeningModes.swift
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/ListeningModes.swift
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,361 @@
 +//
 +//  ListeningModes.swift
 +//  Sonicove
@@ -6905,11 +6962,19 @@ new file mode 100644
 +
 +/// 非汽水平台的听歌模式入口。
 +struct PlatformListeningMode: Identifiable, Hashable {
++    /// 0.0.106：听歌模式里的榜单入口（热歌 / 飙升 / 新歌）
++    enum Chart: String, Hashable {
++        case hot
++        case rising
++        case new
++    }
++
 +    enum Kind: Hashable {
 +        case daily
 +        case personalFM
 +        case heartbeat
 +        case scene(keyword: String)
++        case chart(Chart)
 +    }
 +
 +    let id: String
@@ -6937,27 +7002,123 @@ new file mode 100644
 +        ("打游戏", "游戏")
 +    ]
 +
++    /// 0.0.106：推荐页听歌模式 = 每日推荐 + 当前平台自己的 热歌 / 飙升 / 新歌 榜（汽水不变，仍走它自己的页面）
 +    static func modes(for source: SearchProvider, neteaseIcons: [String: URL]) -> [PlatformListeningMode] {
-+        if source == .qishui { return [] }
-+        var list: [PlatformListeningMode] = []
-+        let dailyIcon = neteaseIcons["每日推荐"]
-+        let fmIcon = neteaseIcons["私人FM"] ?? neteaseIcons["私人漫游"]
++        guard source != .qishui else { return [] }
++        let charts = chartTitles(for: source)
++        let daily: PlatformListeningMode
 +        switch source {
 +        case .netease:
-+            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: dailyIcon, iconTemplate: false))
-+            list.append(.init(id: "personalFM", title: "私人漫游", kind: .personalFM, systemIcon: "wave.3.right.circle.fill", iconURL: fmIcon, iconTemplate: false))
-+            list.append(.init(id: "heartbeat", title: "心动模式", kind: .heartbeat, systemIcon: "heart.circle.fill", iconURL: nil, iconTemplate: false))
-+        case .kugou:
-+            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: nil, iconTemplate: false))
-+            list.append(.init(id: "personalFM", title: "私人漫游", kind: .personalFM, systemIcon: "wave.3.right.circle.fill", iconURL: nil, iconTemplate: false))
++            daily = .init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: neteaseIcons["每日推荐"], iconTemplate: false)
 +        case .kuwo:
-+            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: nil, iconTemplate: false, localIcon: "kuwo.daily"))
-+        case .qq, .migu:
-+            list.append(.init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: nil, iconTemplate: false))
++            daily = .init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: nil, iconTemplate: false, localIcon: "kuwo.daily")
++        case .qq, .kugou, .migu:
++            daily = .init(id: "daily", title: "每日推荐", kind: .daily, systemIcon: "calendar", iconURL: nil, iconTemplate: false)
 +        case .qishui:
-+            break
++            return []
 +        }
-+        return list
++        return [
++            daily,
++            .init(id: "hot", title: charts.hot, kind: .chart(.hot), systemIcon: "flame.fill", iconURL: nil, iconTemplate: false),
++            .init(id: "rising", title: charts.rising, kind: .chart(.rising), systemIcon: "chart.line.uptrend.xyaxis", iconURL: nil, iconTemplate: false),
++            .init(id: "new", title: charts.new, kind: .chart(.new), systemIcon: "music.note", iconURL: nil, iconTemplate: false),
++        ]
++    }
++
++    /// 0.0.106：各平台自己对这些榜单的叫法（网易云/QQ 直接叫热歌榜；酷狗热歌对应 TOP500；酷我/咪咕带平台前缀）
++    static func chartTitles(for source: SearchProvider) -> (hot: String, rising: String, new: String) {
++        switch source {
++        case .netease: return ("热歌榜", "飙升榜", "新歌榜")
++        case .qq: return ("巅峰榜·热歌", "飙升榜", "巅峰榜·新歌")
++        case .kugou: return ("酷狗TOP500", "酷狗飙升榜", "酷狗新歌榜")
++        case .kuwo: return ("酷我热歌榜", "酷我飙升榜", "酷我新歌榜")
++        case .migu: return ("咪咕热歌榜", "咪咕飙升榜", "咪咕新歌榜")
++        case .qishui: return ("热歌榜", "飙升榜", "新歌榜")
++        }
++    }
++}
++
++/// 0.0.106：推荐页「听歌模式」里的榜单入口（热歌 / 飙升 / 新歌）→ 当前平台官方榜单的曲目。
++enum PlatformListeningFeed {
++    struct ChartResult {
++        let title: String
++        let coverURL: URL?
++        let songs: [Song]
++    }
++
++    static func chart(source: SearchProvider, chart: PlatformListeningMode.Chart) async -> ChartResult {
++        let titles = PlatformListeningModes.chartTitles(for: source)
++        let title: String
++        let word: String
++        switch chart {
++        case .hot: title = titles.hot; word = "热歌"
++        case .rising: title = titles.rising; word = "飙升"
++        case .new: title = titles.new; word = "新歌"
++        }
++        switch source {
++        case .netease:
++            let lists = (try? await NetEaseAPI.shared.topLists()) ?? []
++            let hit = lists.first(where: { $0.name == title })
++                ?? lists.first(where: { $0.name.contains(word) })
++            let fallbackID: Int
++            switch chart {
++            case .hot: fallbackID = 3_778_678
++            case .rising: fallbackID = 19_723_756
++            case .new: fallbackID = 3_779_629
++            }
++            let songs = (try? await NetEaseAPI.shared.playlistTracks(id: hit?.id ?? fallbackID)) ?? []
++            return ChartResult(title: hit?.name ?? title, coverURL: hit?.coverURL, songs: songs)
++        case .qq:
++            let lists = (try? await QQMusicAPI.shared.topLists()) ?? []
++            let hit = lists.first(where: { $0.name == title })
++                ?? lists.first(where: { $0.name.contains(word) })
++            let fallbackID: Int
++            switch chart {
++            case .hot: fallbackID = 26
++            case .rising: fallbackID = 62
++            case .new: fallbackID = 27
++            }
++            var songs = (try? await QQMusicAPI.shared.topListSongs(topid: hit?.id ?? fallbackID, limit: 100)) ?? []
++            if songs.isEmpty, hit != nil {
++                songs = (try? await QQMusicAPI.shared.topListSongs(topid: fallbackID, limit: 100)) ?? []
++            }
++            return ChartResult(title: hit?.name ?? title, coverURL: hit?.coverURL, songs: songs)
++        case .kugou:
++            // 酷狗没有单独的「热歌榜」：热歌用榜单列表里的 TOP500（酷狗官方最热榜）
++            let keyword = chart == .hot ? "TOP500" : word
++            let lists = (try? await KugouMusicAPI.shared.topLists(limit: 30)) ?? []
++            let hit = lists.first(where: { $0.name.contains(keyword) })
++            let fallbackID: Int
++            switch chart {
++            case .hot: fallbackID = 8888
++            case .rising: fallbackID = 6666
++            case .new: fallbackID = 74534
++            }
++            let songs = (try? await KugouMusicAPI.shared.rankSongs(rankID: hit?.id ?? fallbackID, limit: 100)) ?? []
++            let name = hit.map { $0.name.hasPrefix("酷狗") ? $0.name : "酷狗" + $0.name } ?? title
++            return ChartResult(title: name, coverURL: hit?.coverURL, songs: songs)
++        case .kuwo:
++            let bangID: Int
++            switch chart {
++            case .hot: bangID = 16
++            case .rising: bangID = 93
++            case .new: bangID = 17
++            }
++            let songs = (try? await AdditionalCatalogSearchAPI.kuwoRankSongs(bangID: bangID, limit: 100)) ?? []
++            return ChartResult(title: title, coverURL: nil, songs: songs)
++        case .migu:
++            let lists = (try? await AdditionalCatalogSearchAPI.searchMiguPlaylists(keyword: word + "榜", limit: 10)) ?? []
++            if let playlist = lists.first(where: { $0.name.contains("榜") && $0.trackCount > 5 }) {
++                let songs = (try? await AdditionalCatalogSearchAPI.playlistSongs(source: .migu, id: playlist.id)) ?? []
++                if !songs.isEmpty {
++                    return ChartResult(title: playlist.name, coverURL: playlist.coverURL, songs: Array(songs.prefix(100)))
++                }
++            }
++            let songs = (try? await AdditionalCatalogSearchAPI.searchMigu(keyword: word, limit: 30)) ?? []
++            return ChartResult(title: title, coverURL: nil, songs: songs)
++        case .qishui:
++            return ChartResult(title: title, coverURL: nil, songs: [])
++        }
 +    }
 +}
 +
@@ -15332,8 +15493,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.105"
-+        CURRENT_PROJECT_VERSION: "105"
++        MARKETING_VERSION: "0.0.106"
++        CURRENT_PROJECT_VERSION: "106"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
