@@ -132,7 +132,7 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
      }
  
      /// 酷我 / 咪咕没有稳定的官方榜单接口：用平台内「XX榜」歌单作为榜单入口，
-@@ -248,28 +340,155 @@
+@@ -248,28 +340,209 @@
          return result
      }
  
@@ -232,6 +232,60 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
 +        return miguSong(item)
 +    }
 +
++    // MARK: - 0.0.111 咪咕「猜你喜欢」官方个性化推荐
++
++    /// 咪咕「为你精选这些宝藏歌曲」（bmw/my-favourite-recommond，每页 5 首，pageNo 连续翻页）
++    static func miguFavouriteRecommendSongs(limit: Int = 40) async throws -> [Song] {
++        var songs: [Song] = []
++        var seen = Set<String>()
++        let target = max(limit, 1)
++        var pageNo = 1
++        while songs.count < target, pageNo <= 40 {
++            let urlString = "https://app.c.nf.migu.cn/MIGUM3.0/bmw/my-favourite-recommond/v1.1?pageNo=\(pageNo)"
++            guard let url = URL(string: urlString) else { break }
++            let root = try await fetchObject(url, headers: ["Referer": "https://m.music.migu.cn/", "User-Agent": browserUserAgent])
++            let data = root["data"] as? [String: Any] ?? [:]
++            let items = data["songItemList"] as? [[String: Any]] ?? []
++            if items.isEmpty { break }
++            var added = 0
++            for item in items {
++                guard let song = miguRecommendSong(item), seen.insert(song.identityKey).inserted else { continue }
++                songs.append(song)
++                added += 1
++                if songs.count >= target { break }
++            }
++            if added == 0 { break }
++            pageNo += 1
++        }
++        return Array(songs.prefix(target))
++    }
++
++    /// 咪咕个性化推荐条目：songId / txt(歌名) / txt2(歌手，可能用 | 分隔) / img(封面) / copyrightId
++    private static func miguRecommendSong(_ item: [String: Any]) -> Song? {
++        guard let id = int(item["songId"] ?? item["copyrightId"] ?? item["resId"]), id > 0 else { return nil }
++        let name = text(item["txt"] ?? item["name"] ?? item["songName"]) ?? ""
++        guard !name.isEmpty else { return nil }
++        let singerRaw = text(item["txt2"] ?? item["singerName"]) ?? ""
++        let artists = singerRaw
++            .split(separator: "|")
++            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
++            .filter { !$0.isEmpty }
++            .joined(separator: " / ")
++        let cover = miguImageURL(text(item["img"] ?? item["imgUrl"] ?? item["cover"])).flatMap(URL.init(string:))
++        return Song(
++            id: id,
++            name: name,
++            artists: artists,
++            album: text(item["albumName"] ?? item["album"]) ?? "",
++            coverURL: cover,
++            duration: seconds(item["duration"] ?? item["length"]),
++            source: .migu,
++            miguCopyrightId: text(item["copyrightId"]),
++            miguLyricURL: nil,
++            fee: int(item["needPay"]) ?? int(item["payFlag"]) ?? 0
++        )
++    }
++
      static func playlistSongs(source: SongSource, id: Int) async throws -> [Song] {
          switch source {
          case .kuwo:
@@ -306,7 +360,7 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
          default:
              throw AdditionalCatalogSearchError.invalidResponse
          }
-@@ -470,12 +689,12 @@
+@@ -470,12 +743,12 @@
          )
      }
  
@@ -321,7 +375,7 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
              URLQueryItem(name: "rn", value: String(min(max(limit, 1), 60))),
              URLQueryItem(name: "uid", value: "794762570"),
              URLQueryItem(name: "ver", value: "kwplayer_ar_9.2.2.1"),
-@@ -494,7 +713,7 @@
+@@ -494,7 +767,7 @@
          return try await fetchObject(components.url!, headers: ["Referer": "https://www.kuwo.cn/", "User-Agent": browserUserAgent])
      }
  
@@ -330,7 +384,7 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
          let timestamp = String(Int(Date().timeIntervalSince1970 * 1000))
          let deviceID = "963B7AA0D21511ED807EE5846EC87D20"
          let signatureSeed = "\(keyword)6cdc72a439cef99a3418d2a78aa28c73yyapp2d16148780a1dcc7408e06336b98cfd50\(deviceID)\(timestamp)"
-@@ -502,7 +721,7 @@
+@@ -502,7 +775,7 @@
          components.queryItems = [
              URLQueryItem(name: "isCopyright", value: "1"),
              URLQueryItem(name: "isCorrect", value: "1"),
@@ -339,7 +393,7 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
              URLQueryItem(name: "pageSize", value: String(min(max(limit, 1), 50))),
              URLQueryItem(name: "searchSwitch", value: switchValue),
              URLQueryItem(name: "sort", value: "0"),
-@@ -677,6 +896,23 @@
+@@ -677,6 +950,23 @@
          return []
      }
  
@@ -363,7 +417,7 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
      private static func fetchObject(
          _ url: URL,
          method: String = "GET",
-@@ -687,6 +923,7 @@
+@@ -687,6 +977,7 @@
          request.httpMethod = method
          request.httpBody = body
          headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
@@ -371,7 +425,7 @@ diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCata
          let (data, response) = try await session.data(for: request)
          guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
              throw AdditionalCatalogSearchError.invalidResponse
-@@ -706,6 +943,7 @@
+@@ -706,6 +997,7 @@
      private static func fetchData(_ url: URL, headers: [String: String]) async throws -> Data {
          var request = URLRequest(url: url)
          headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
@@ -5391,7 +5445,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      /// 每平台排行榜最多 10 个（收起只显示前 3，展开显示前 10）
-@@ -830,55 +818,224 @@
+@@ -830,55 +818,222 @@
          case .netease: return !topLists.isEmpty
          case .qq: return !qqTopLists.isEmpty
          case .kugou: return !kugouTopLists.isEmpty
@@ -5634,33 +5688,31 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 +        .accessibilityLabel(item.title)
 +    }
 +
-+    /// 0.0.109：猜你喜欢 = 当前平台每日推荐那 200 首随机打乱后的一整份歌单
++    /// 0.0.111：猜你喜欢 = 各平台官方个性化推荐（网易云私人 FM / QQ 雷达猜你喜欢 / 酷狗私人漫游 / 酷我官方推荐歌单 / 咪咕为你精选）
++    /// 数量不够 200 首时用该平台官方榜单补齐
 +    @MainActor
 +    private func openGuessFeed() async {
 +        guard listeningModeLoading == nil else { return }
 +        listeningModeLoading = "guess"
 +        defer { listeningModeLoading = nil }
 +        let currentSource = source
-+        var pool = dailySongs
-+        if pool.isEmpty {
-+            pool = await PlatformDailyFeed.songs(for: currentSource)
-+        }
++        let songs = await PlatformGuessFeed.songs(for: currentSource)
 +        guard source == currentSource else { return }
-+        guard !pool.isEmpty else {
++        guard !songs.isEmpty else {
 +            ToastCenter.shared.show("「猜你喜欢」暂时没有歌曲")
 +            return
 +        }
-+        let songs = pool.shuffled()
 +        openRoute(.platformChart(
 +            title: "猜你喜欢",
 +            subtitle: currentSource.rawValue,
 +            coverURL: songs.first?.coverURL,
 +            songs: songs
 +        ))
++        SonicoveLogger.shared.log("猜你喜欢：平台=\(currentSource.rawValue) songs=\(songs.count)", level: .info)
      }
  
      private func rankRailCard(name: String, coverURL: URL?, action: @escaping () -> Void) -> some View {
-@@ -929,22 +1086,9 @@
+@@ -929,22 +1084,9 @@
                      .font(SonicoveFont.appFont(13, .medium))
                      .foregroundStyle(Color.sonicoveComment)
                  Spacer(minLength: 8)
@@ -5685,7 +5737,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              }
              VStack(spacing: 0) {
                  ForEach(Array(dailySongs.enumerated()), id: \.element.identityKey) { index, song in
-@@ -967,51 +1111,11 @@
+@@ -967,51 +1109,11 @@
      }
  
      private func recommendSongRow(index: Int, song: Song) -> some View {
@@ -5740,7 +5792,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      // MARK: - 排行榜（竖排行列表）
-@@ -1995,10 +2099,139 @@
+@@ -1995,10 +2097,139 @@
          playlistsExpanded = false
      }
  
@@ -5880,7 +5932,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
          guard !homeRenderingPaused else { return }
          // 汽水音乐由内嵌的 QishuiDiscoverView 自行加载，这里只负责传递刷新信号。
          if source == .qishui {
-@@ -2213,15 +2446,18 @@
+@@ -2213,15 +2444,18 @@
              songs = (try? await QishuiService.searchSongs(keyword: keyword, limit: 30)) ?? []
          }
          guard !songs.isEmpty, platform == source else { return }
@@ -5904,7 +5956,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
          if let hot = try? await NetEaseAPI.shared.search(keyword: "热门歌曲", limit: 30), !hot.isEmpty {
              return hot
          }
-@@ -2233,7 +2469,8 @@
+@@ -2233,7 +2467,8 @@
          snapshot.savedAt = Date()
          switch source {
          case .qq:
@@ -5914,7 +5966,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              async let b: [QQTopInfo] = (try? await QQMusicAPI.shared.topLists()) ?? []
              async let c: [Album] = (try? await QQMusicAPI.shared.newAlbums(limit: 18)) ?? []
              async let d: [Artist] = (try? await QQMusicAPI.shared.topArtists(limit: 18)) ?? []
-@@ -2257,8 +2494,8 @@
+@@ -2257,8 +2492,8 @@
              snapshot.topArtists = artists
              snapshot.personalized = playlists
          case .kugou:
@@ -5925,7 +5977,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              async let albums: [Album] = (try? await KugouMusicAPI.shared.newAlbums(limit: 18)) ?? []
              async let artists: [Artist] = (try? await KugouMusicAPI.shared.topArtists(limit: 18)) ?? []
              async let playlists: [Playlist] = (try? await KugouMusicAPI.shared.recommendPlaylists(limit: 18)) ?? []
-@@ -2274,15 +2511,13 @@
+@@ -2274,15 +2509,13 @@
          case .kuwo, .migu:
              // 酷我 / 咪咕 没有聚合首页接口：用热门歌曲 + 热门歌单把首页填满。
              if source == .kuwo {
@@ -5943,7 +5995,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  async let lists: [Playlist] = (try? await AdditionalCatalogSearchAPI.searchMiguPlaylists(
                      keyword: sonicoveLocalized("热门", "Hot"), limit: 18)) ?? []
                  snapshot.dailySongs = await daily
-@@ -2290,13 +2525,6 @@
+@@ -2290,13 +2523,6 @@
              }
          }
          return snapshot
@@ -5957,7 +6009,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
      }
  
      @MainActor
-@@ -2357,7 +2585,8 @@
+@@ -2357,7 +2583,8 @@
                      title: name,
                      subtitle: "QQ音乐",
                      countText: "\(tracks.count) 首",
@@ -5967,7 +6019,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2377,14 +2606,14 @@
+@@ -2377,14 +2604,14 @@
      }
  
      @MainActor
@@ -5984,7 +6036,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2471,6 +2700,7 @@
+@@ -2471,6 +2698,7 @@
                      }
                      .sonicoveScrollContentBackgroundHidden()
                      .listStyle(.plain)
@@ -5992,7 +6044,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  }
              }
              }
-@@ -2618,27 +2848,13 @@
+@@ -2618,27 +2846,13 @@
          defer { isRefreshing = false }
  
          do {
@@ -6024,7 +6076,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              }
              guard !refreshed.isEmpty else { throw SonicoveDailyRecommendError.empty }
              displayedSongs = refreshed
-@@ -2704,7 +2920,8 @@
+@@ -2704,7 +2918,8 @@
                      title: sonicoveChartName(topList.name),
                      subtitle: "网易云音乐",
                      countText: "\(tracks.count) 首 · \(sonicoveChartSubtitle(topList.updateFrequency))",
@@ -6034,7 +6086,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2750,14 +2967,14 @@
+@@ -2750,14 +2965,14 @@
      }
  
      @MainActor
@@ -6051,7 +6103,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2824,7 +3041,8 @@
+@@ -2824,7 +3039,8 @@
                      title: topList.name,
                      subtitle: "酷狗音乐",
                      countText: "\(tracks.count) 首",
@@ -6061,7 +6113,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  )
                  .navigationBarHidden(true)
              }
-@@ -2873,14 +3091,14 @@
+@@ -2873,14 +3089,14 @@
      }
  
      @MainActor
@@ -6078,7 +6130,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
                  return
              }
          } else {
-@@ -2888,7 +3106,7 @@
+@@ -2888,7 +3104,7 @@
              errorMessage = nil
          }
          do {
@@ -6087,7 +6139,7 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
              if !songs.isEmpty {
                  tracks = songs
                  cache.save(songs, for: cacheKey)
-@@ -3218,3 +3436,114 @@
+@@ -3218,3 +3434,114 @@
          return output
      }
  }
@@ -7514,7 +7566,7 @@ diff --git a/Sonicove/ListeningModes.swift b/Sonicove/ListeningModes.swift
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/ListeningModes.swift
-@@ -0,0 +1,482 @@
+@@ -0,0 +1,521 @@
 +//
 +//  ListeningModes.swift
 +//  Sonicove
@@ -7995,6 +8047,45 @@ new file mode 100644
 +        guard source != .qishui else { return [] }
 +        let seed = await seedSongs(for: source)
 +        return await fill(source: source, seed: seed)
++    }
++}
++
++
++/// 0.0.111：各平台「猜你喜欢」= 平台官方个性化推荐（私人FM / 雷达推荐 / 官方推荐歌单）+ 官方榜单补齐到 200 首。
++enum PlatformGuessFeed {
++    /// 平台官方个性化推荐种子
++    static func seedSongs(for source: SearchProvider) async -> [Song] {
++        switch source {
++        case .netease:
++            // 网易云私人 FM（/api/v1/radio/get），登录后按听歌口味推
++            return (try? await NetEaseAPI.shared.personalFM(limit: 60)) ?? []
++        case .qq:
++            // QQ 账号「猜你喜欢」雷达推荐（GetRadarSong；未登录时接口自己退回最新歌曲）
++            return (try? await QQMusicAPI.shared.recommendSongs(limit: 60)) ?? []
++        case .kugou:
++            // 酷狗私人漫游（/v2/personal_recommend），登录后个性化
++            return (try? await KugouMusicAPI.shared.personalFM(limit: 60)) ?? []
++        case .kuwo:
++            // 酷我官方推荐歌单（实时）：取第一张有歌的官方推荐歌单
++            let lists = (try? await AdditionalCatalogSearchAPI.kuwoRecommendedPlaylists(limit: 8, order: "hot", page: 1)) ?? []
++            for playlist in lists {
++                guard let songs = try? await AdditionalCatalogSearchAPI.playlistSongs(source: .kuwo, id: playlist.id), !songs.isEmpty else { continue }
++                return Array(songs.prefix(120))
++            }
++            return []
++        case .migu:
++            // 咪咕「为你精选这些宝藏歌曲」个性化推荐（bmw/my-favourite-recommond，每页 5 首）
++            return (try? await AdditionalCatalogSearchAPI.miguFavouriteRecommendSongs(limit: 40)) ?? []
++        case .qishui:
++            return []
++        }
++    }
++
++    /// 猜你喜欢（个性化在前，官方榜单补齐到 200 首）
++    static func songs(for source: SearchProvider) async -> [Song] {
++        guard source != .qishui else { return [] }
++        let seed = await seedSongs(for: source)
++        return await PlatformDailyFeed.fill(source: source, seed: seed)
 +    }
 +}
 diff --git a/Sonicove/LocalLibraryStore.swift b/Sonicove/LocalLibraryStore.swift
@@ -16291,8 +16382,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.110"
-+        CURRENT_PROJECT_VERSION: "110"
++        MARKETING_VERSION: "0.0.111"
++        CURRENT_PROJECT_VERSION: "111"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
