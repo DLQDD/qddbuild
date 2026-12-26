@@ -1,3 +1,3 @@
-/Users/runner/work/qddbuild/qddbuild/src/Sonicove/ListeningModes.swift:144:151: error: extra argument 'localIcon' in call
+/Users/runner/work/qddbuild/qddbuild/src/Sonicove/DiscoverView.swift:1019:13: error: switch must be exhaustive
 ** BUILD FAILED **
 The following build commands failed:
