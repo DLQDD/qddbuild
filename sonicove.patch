@@ -11301,7 +11301,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          flushListeningDuration()
          resetListeningProgress()
          let initialProgress = max(0, min(resumeAt ?? 0, max(song.duration, 0)))
-@@ -726,143 +1079,512 @@
+@@ -726,143 +1079,548 @@
          player?.pause()
          player?.replaceCurrentItem(with: nil)
          player = nil
@@ -11495,9 +11495,12 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +                    let thirdStageStarted = Date()
 +                    var targets: [SongSource] = []
 +                    let rankedOrder = self.thirdPartyWinRank.ranked(platforms.filter { $0 != originPlatform })
-+                    for platform in [originPlatform] + rankedOrder where !targets.contains(platform) && platform != .qishui {
++                    // 0.0.129：**不再跳过汽水**。0.0.94 能播而 0.0.128 不能的歌几乎全是汽水歌：
++                    // 0.0.94 的第三方第一步就是「用原曲（汽水歌）自己的歌名去要地址」——
++                    // 汽水没有官方第三方源，但用户的脚本音源/预设音源会直接按歌名搜出可播地址；
++                    // 0.0.127 起我把 .qishui 过滤掉，这一步就没了，其它平台又因为歌名带括号匹配不上 → 全部解析失败。
++                    for platform in [originPlatform] + rankedOrder where !targets.contains(platform) {
 +                        targets.append(platform)
-+                        if targets.count >= 4 { break }
 +                    }
 +                    for platform in targets {
 +                        if Task.isCancelled || Date() > deadline { break }
@@ -11560,6 +11563,24 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 -                            thirdPartyQuality: thirdPartyQuality,
 -                            enableUnblock: enableUnblock,
 -                            strict: strictUnlock
++                    // 0.0.129：最后兜底 —— 跟 0.0.94 一样用原曲走一次「允许跨平台回退」的第三方解析
++                    //（脚本音源可以按歌名直接搜，不需要先在同名匹配上找到歌）
++                    if chosen == nil, !Task.isCancelled, Date() <= deadline {
++                        let fallbackStarted = Date()
++                        if let attempt = await self.resolveThirdPartyWithTimeout(
++                            song: working.originSong,
++                            quality: thirdRequested,
++                            strict: strictUnlock,
++                            seconds: 4.0,
++                            exactQuality: false
++                        ) {
++                            chosen = attempt
++                            chosenSong = working.originSong
++                            sonicoveCarPlayLog(
++                                "ladder third ok platform=fallback cost=\(String(format: "%.1f", Date().timeIntervalSince(fallbackStarted)))s"
++                            )
++                        }
++                    }
 +                    if chosen == nil {
 +                        sonicoveCarPlayLog(
 +                            "ladder third all miss cost=\(String(format: "%.1f", Date().timeIntervalSince(thirdStageStarted)))s targets=\(targets.count)"
@@ -11754,8 +11775,9 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +        guard wantsOfficial || wantsThirdParty else { return }
 +        let officialQuality = NetworkAudioQuality.officialPreferred
 +        for neighbor in neighbors {
-+            // 汽水走 qishuiPreparedURLs / qishuiFallbackCache 自己那套预取（要下载并解密整首文件），这里不重复做
-+            if neighbor.source == .qishui { continue }
++            // 汽水官方的播放地址要下载并解密整首文件，走 qishuiPreparedURLs / qishuiFallbackCache 自己那套预取；
++            // 但第三方的「按歌名兜底解析」照样要做（0.0.129：汽水歌能不能播全靠这一步）。
++            let skipOfficial = neighbor.source == .qishui
 +            if let localURL = neighbor.localFileURL, FileManager.default.fileExists(atPath: localURL.path) { continue }
 +            let key = neighbor.identityKey
 +            if neighborPrefetchTasks[key] != nil { continue }
@@ -11763,7 +11785,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +                guard let self else { return }
 +                let started = Date()
 +                var official: LadderAttempt?
-+                if wantsOfficial, !Task.isCancelled {
++                if wantsOfficial, !Task.isCancelled, !skipOfficial {
 +                    official = await self.resolveOfficialAtQuality(song: neighbor, quality: officialQuality)
 +                }
 +                var resolvedSong = neighbor
@@ -11772,6 +11794,20 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +                // 反而拖慢切歌时的网络）；改成第三方音源跨平台竞速，拿到可播地址就记下来，切歌时直接开声。
 +                if resolved == nil || (resolved?.isDowngraded ?? false) {
 +                    if wantsThirdParty, !Task.isCancelled {
++                        // 0.0.129：0.0.94 的「下一首第三方预取」就是这么做的 —— 允许跨平台回退，
++                        // 脚本音源按歌名直接搜出来存进 UnblockService 缓存，切歌时 0 秒命中。
++                        if let attempt = await self.resolveThirdPartyWithTimeout(
++                            song: neighbor,
++                            quality: NetworkAudioQuality.thirdPartyPreferred,
++                            strict: false,
++                            seconds: 6.0,
++                            exactQuality: false
++                        ) {
++                            resolvedSong = neighbor
++                            resolved = attempt
++                        }
++                    }
++                    if resolved == nil, wantsThirdParty, !Task.isCancelled {
 +                        let others = Array(
 +                            self.thirdPartyWinRank.ranked(self.platformSwitchOrder(excluding: neighbor.source)).prefix(1)
 +                        )
@@ -11920,7 +11956,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private var nextSongForPrefetch: Song? {
-@@ -877,38 +1599,128 @@
+@@ -877,38 +1635,128 @@
          return queue[nextIndex]
      }
  
@@ -12081,7 +12117,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      /// QQ 歌曲兜底：官方失败后只走 QQ 第三方接口，不跨平台匹配同名歌曲。
-@@ -918,7 +1730,8 @@
+@@ -918,7 +1766,8 @@
          thirdPartyQuality: ThirdPartyAudioQuality = .current,
          enableUnblock: Bool,
          strict: Bool = false,
@@ -12091,7 +12127,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      ) async -> (String?, UnblockService.Resolved?) {
          guard enableUnblock else {
              return (nil, nil)
-@@ -933,52 +1746,11 @@
+@@ -933,52 +1782,11 @@
              qqMediaMid: song.qqMediaMid,
              quality: thirdPartyQuality,
              strict: strict,
@@ -12147,7 +12183,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      /// 不再按歌手硬拦截跨平台兜底，避免 QQ 官方失败后把可播的网易云链路一并阻断。
-@@ -1013,211 +1785,20 @@
+@@ -1013,211 +1821,20 @@
          return nil
      }
  
@@ -12366,7 +12402,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          prepareForSystemPlayback()
          configureAudioSession()
          UIApplication.shared.beginReceivingRemoteControlEvents()
-@@ -1253,6 +1834,17 @@
+@@ -1253,6 +1870,17 @@
                  "AVURLAssetHTTPHeaderFieldsKey": playbackHeaders
              ])
              item = AVPlayerItem(asset: asset)
@@ -12384,7 +12420,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          } else {
              item = AVPlayerItem(url: url)
          }
-@@ -1272,11 +1864,7 @@
+@@ -1272,11 +1900,7 @@
                        self.currentSong?.identityKey == loadedSong.identityKey else { return }
                  if item.status == .readyToPlay { return }
                  guard item.status == .failed else { return }
@@ -12397,7 +12433,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              }
          }
          timeControlStatusObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-@@ -1312,11 +1900,7 @@
+@@ -1312,11 +1936,7 @@
                                self.currentSong?.identityKey == loadedSong.identityKey,
                                player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
                                !self.playbackConfirmed else { return }
@@ -12410,7 +12446,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                              song: loadedSong,
                              reason: "播放地址长时间未响应"
                          )
-@@ -1339,6 +1923,9 @@
+@@ -1339,6 +1959,9 @@
                            item.status == .readyToPlay,
                            !self.playbackConfirmed else { return }
                      self.playbackConfirmed = true
@@ -12420,7 +12456,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                      self.showPendingThirdPartyVIPNoticeIfNeeded()
                  }
                  self.playbackConfirmationWorkItem = confirmation
-@@ -1366,6 +1953,21 @@
+@@ -1366,6 +1989,21 @@
              if time.seconds.isFinite {
                  self.recordListeningProgress(at: time.seconds, player: player)
                  self.lyricProgress = time.seconds
@@ -12442,7 +12478,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                  if abs(time.seconds - self.lastPublishedProgress) >= 0.18 {
                      self.lastPublishedProgress = time.seconds
                      self.progress = time.seconds
-@@ -1382,6 +1984,11 @@
+@@ -1382,6 +2020,11 @@
                     uptime - self.lastNowPlayingRefreshUptime >= 0.6 {
                      self.lastNowPlayingRefreshUptime = uptime
                      self.refreshNowPlayingOwnership()
@@ -12454,7 +12490,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                  }
              }
              if let itemDuration = player.currentItem?.duration, itemDuration.isNumeric {
-@@ -1397,7 +2004,10 @@
+@@ -1397,7 +2040,10 @@
          }
          endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
              guard let self else { return }
@@ -12465,7 +12501,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                  self.restartCurrent()
              } else if self.playMode == .sequential,
                        self.currentIndex >= self.queue.count - 1 {
-@@ -1413,11 +2023,7 @@
+@@ -1413,11 +2059,7 @@
              guard let self,
                    self.player?.currentItem === item,
                    self.currentSong?.identityKey == loadedSong.identityKey else { return }
@@ -12478,7 +12514,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          }
          updateNowPlaying()
      }
-@@ -1443,13 +2049,6 @@
+@@ -1443,13 +2085,6 @@
                finalizedFailureSongKey != failedSong.identityKey else {
              loadFailed = true
              isBuffering = false
@@ -12492,7 +12528,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              isPlaying = false
              stopAudioSessionWatchdog()
              return
-@@ -1472,8 +2071,11 @@
+@@ -1472,8 +2107,11 @@
                  "Playback failed: \(playbackFailureMessage(for: failedSong, reason: reason, english: true))"
              )
          }
@@ -12506,7 +12542,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          }
          guard shouldAutoSkip, queue.count > 1 else { return }
          let failedSongKey = failedSong.identityKey
-@@ -1493,67 +2095,9 @@
+@@ -1493,67 +2131,9 @@
          DispatchQueue.main.async(execute: workItem)
      }
  
@@ -12576,7 +12612,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          let keyword = [sourceSong.name, sourceSong.artists]
              .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
              .filter { !$0.isEmpty }
-@@ -1575,7 +2119,9 @@
+@@ -1575,7 +2155,9 @@
          case .qishui:
              candidates = (try? await QishuiService.searchSongs(keyword: keyword, limit: 12)) ?? []
          }
@@ -12587,7 +12623,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func bestMatchingSong(for source: Song, in candidates: [Song]) -> Song? {
-@@ -1626,12 +2172,6 @@
+@@ -1626,12 +2208,6 @@
          case .migu: return "咪咕音乐"
          case .qishui: return "汽水音乐"
          }
@@ -12600,7 +12636,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func playbackFailureMessage(for song: Song, reason: String, english: Bool = false) -> String {
-@@ -1698,8 +2238,10 @@
+@@ -1698,8 +2274,10 @@
          song: Song,
          quality: ThirdPartyAudioQuality,
          strict: Bool,
@@ -12612,7 +12648,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          switch song.source {
          case .netease:
              return await UnblockService.resolve(
-@@ -1709,7 +2251,9 @@
+@@ -1709,7 +2287,9 @@
                  songSource: .netease,
                  quality: quality,
                  strict: strict,
@@ -12623,7 +12659,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .qq:
              return await qqFallback(
-@@ -1718,7 +2262,8 @@
+@@ -1718,7 +2298,8 @@
                  thirdPartyQuality: quality,
                  enableUnblock: true,
                  strict: strict,
@@ -12633,7 +12669,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              ).1
          case .kugou:
              let kugouID = song.kugouHash ?? song.kugouAlbumAudioId
-@@ -1730,7 +2275,9 @@
+@@ -1730,7 +2311,9 @@
                  songSource: .kugou,
                  kugouID: kugouID,
                  quality: quality,
@@ -12644,7 +12680,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .kuwo, .migu, .qishui:
              return await UnblockService.resolve(
-@@ -1740,8 +2287,853 @@
+@@ -1740,8 +2323,857 @@
                  songSource: song.source,
                  quality: quality,
                  strict: strict,
@@ -13022,13 +13058,14 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +    private func resolveThirdPartyAtQuality(
 +        song: Song,
 +        quality: ThirdPartyAudioQuality,
-+        strict: Bool
++        strict: Bool,
++        exactQuality: Bool = true
 +    ) async -> LadderAttempt? {
 +        guard let resolved = await resolveThirdParty(
 +            song: song,
 +            quality: quality,
 +            strict: strict,
-+            exactQuality: true
++            exactQuality: exactQuality
 +        ) else { return nil }
 +        return LadderAttempt(
 +            urlString: nil,
@@ -13463,7 +13500,8 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +        song: Song,
 +        quality: ThirdPartyAudioQuality,
 +        strict: Bool,
-+        seconds: Double
++        seconds: Double,
++        exactQuality: Bool = true
 +    ) async -> LadderAttempt? {
 +        let race = LadderTimeoutRace()
 +        return await withTaskCancellationHandler {
@@ -13474,7 +13512,9 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +                        race.finish(nil)
 +                        return
 +                    }
-+                    let attempt = await self.resolveThirdPartyAtQuality(song: song, quality: quality, strict: strict)
++                    let attempt = await self.resolveThirdPartyAtQuality(
++                        song: song, quality: quality, strict: strict, exactQuality: exactQuality
++                    )
 +                    race.finish(attempt)
 +                }
 +                race.attach(work: work)
@@ -13499,7 +13539,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          }
      }
  
-@@ -1812,6 +3204,8 @@
+@@ -1812,6 +3244,8 @@
          guard delta > 0, delta <= 1.0 else { return }
  
          pendingListeningDuration += delta
@@ -13508,7 +13548,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          let uptime = ProcessInfo.processInfo.systemUptime
          if uptime - lastListeningPublishUptime >= 15 {
              flushListeningDuration()
-@@ -1904,6 +3298,11 @@
+@@ -1904,6 +3338,11 @@
              pendingThirdPartyVIPNotice = nil
              return
          }
@@ -13520,7 +13560,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          guard defaults.object(forKey: thirdPartyVIPNoticeKey) as? Bool ?? true else {
              pendingThirdPartyVIPNotice = nil
              return
-@@ -1912,6 +3311,20 @@
+@@ -1912,6 +3351,20 @@
              ToastCenter.shared.show(notice.message)
          }
          pendingThirdPartyVIPNotice = nil
@@ -13541,7 +13581,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func hasMembership(for source: SongSource) -> Bool {
-@@ -2025,6 +3438,8 @@
+@@ -2025,6 +3478,8 @@
          if isPlaying || player?.timeControlStatus == .playing {
              rememberAudioPlaybackIntent()
          }
@@ -13550,7 +13590,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if shouldResumeAfterAudioLoss || isPlaying || player?.timeControlStatus == .playing {
              scheduleAudioRecovery(reason: "音频路由变化", delay: 0.12)
          }
-@@ -2084,6 +3499,24 @@
+@@ -2084,6 +3539,24 @@
              name: UIApplication.didBecomeActiveNotification,
              object: nil
          )
@@ -13575,7 +13615,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      @objc private func handleInterruption(_ notification: Notification) {
-@@ -2109,22 +3542,37 @@
+@@ -2109,22 +3582,37 @@
              interruptionResumeWorkItem?.cancel()
              interruptionResumeWorkItem = nil
              interruptionInProgress = true
@@ -13626,7 +13666,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          @unknown default:
              break
          }
-@@ -2180,6 +3628,8 @@
+@@ -2180,6 +3668,8 @@
          }
          guard isPlaying || player?.timeControlStatus == .playing else { return }
          rememberAudioPlaybackIntent()
@@ -13635,7 +13675,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      @objc private func handleApplicationDidBecomeActive(_ notification: Notification) {
-@@ -2191,6 +3641,9 @@
+@@ -2191,6 +3681,9 @@
          }
          guard currentSong != nil else { return }
          sessionConfigured = false
@@ -13645,7 +13685,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if shouldResumeAfterAudioLoss || isPlaying || player?.timeControlStatus == .playing {
              scheduleAudioRecovery(reason: "应用重新激活", delay: 0.12)
          }
-@@ -2300,6 +3753,10 @@
+@@ -2300,6 +3793,10 @@
          let session = AVAudioSession.sharedInstance()
          if !mixesWithOthers,
             session.isOtherAudioPlaying || session.secondaryAudioShouldBeSilencedHint {
@@ -13656,7 +13696,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              scheduleAudioRecovery(
                  reason: reason,
                  delay: min(0.8, 0.18 + Double(attempt) * 0.08),
-@@ -2310,6 +3767,10 @@
+@@ -2310,6 +3807,10 @@
  
          sessionConfigured = false
          guard Self.applyAudioMixPreference(mixesWithOthers) else {
@@ -13667,7 +13707,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              scheduleAudioRecovery(reason: reason, delay: 0.35, attempt: attempt + 1)
              return
          }
-@@ -2336,6 +3797,24 @@
+@@ -2336,6 +3837,24 @@
          wasPlayingBeforeInterruption = false
          startAudioSessionWatchdogIfNeeded()
          refreshNowPlayingOwnership()
@@ -13692,7 +13732,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      // MARK: - 播放历史与统计
-@@ -2423,11 +3902,16 @@
+@@ -2423,11 +3942,16 @@
              return
          }
          guard let song = currentSong else { return }
@@ -13712,7 +13752,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              MPMediaItemPropertyPlaybackDuration: max(duration, song.duration),
              MPNowPlayingInfoPropertyElapsedPlaybackTime: progress,
              MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? rate : 0.0,
-@@ -2473,6 +3957,61 @@
+@@ -2473,6 +3997,61 @@
          publishNowPlayingInfo()
      }
  
@@ -13774,7 +13814,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      /// 混音播放时只更新锁屏所需的轻量字段，避免重复下载或解码封面。
      /// 系统的 Now Playing 信息是全局单例，其他音乐 App 播放后需要重新声明当前内容。
      private func refreshNowPlayingOwnership() {
-@@ -2484,6 +4023,10 @@
+@@ -2484,6 +4063,10 @@
          nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
          nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? rate : 0.0
          nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = max(duration, song.duration)
@@ -13785,7 +13825,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? song.coverURL,
             let cached = Self.nowPlayingArtworkCache.object(forKey: artworkURL as NSURL) {
              nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
-@@ -2495,6 +4038,24 @@
+@@ -2495,6 +4078,24 @@
          guard nowPlayingEnabled, !nowPlayingInfo.isEmpty else { return }
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
          MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
@@ -13810,7 +13850,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func clearNowPlayingInfo() {
-@@ -2503,6 +4064,7 @@
+@@ -2503,6 +4104,7 @@
          nowPlayingInfo = [:]
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
          MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -13818,7 +13858,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func setupRemoteCommands() {
-@@ -2556,6 +4118,50 @@
+@@ -2556,6 +4158,50 @@
              self?.performOnMain { [weak self] in self?.seek(to: event.positionTime) }
              return .success
          }
@@ -19785,8 +19825,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.128"
-+        CURRENT_PROJECT_VERSION: "128"
++        MARKETING_VERSION: "0.0.129"
++        CURRENT_PROJECT_VERSION: "129"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
