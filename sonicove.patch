@@ -4968,7 +4968,17 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
          }
          .frame(width: width)
          .offset(y: collapsed && !reduceMotion ? 90 : 0)
-@@ -519,15 +568,21 @@
+@@ -442,6 +491,9 @@
+         HStack(spacing: 0) {
+             Spacer(minLength: 0)
+             HStack(spacing: 18) {
++                utilityButton(icon: "play.rectangle", selected: false) {
++                    if let song { MusicVideoPresenter.shared.present(song: song) }
++                }
+                 utilityButton(icon: "text.bubble", selected: false) { onComments() }
+                 utilityButton(icon: "list.bullet", selected: showQueue) {
+                     showQueue.toggle()
+@@ -519,15 +571,21 @@
  
  private struct CodaControlMetrics {
      let scale: CGFloat
@@ -4996,7 +5006,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
      var volumeHeight: CGFloat { 30 * scale }
      var utilityGap: CGFloat { 4 * scale }
      var utilityHeight: CGFloat { 44 * scale }
-@@ -618,6 +673,7 @@
+@@ -618,6 +676,7 @@
  
  private struct CodaTransportRow: View {
      @EnvironmentObject private var player: PlayerManager
@@ -5004,7 +5014,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
  
      let width: CGFloat
      var height: CGFloat = 72
-@@ -636,6 +692,7 @@
+@@ -636,6 +695,7 @@
                  SonicoveHaptics.tap()
                  player.previous()
              }
@@ -5012,7 +5022,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
  
              Button {
                  SonicoveHaptics.tap()
-@@ -657,11 +714,13 @@
+@@ -657,11 +717,13 @@
              }
              .buttonStyle(CodaPressButtonStyle())
              .accessibilityLabel(Text(player.isPlaying ? "暂停" : "播放"))
@@ -5026,7 +5036,7 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
              transportButton(icon: repeatIcon, size: 18 * glyphScale, active: repeatActive) {
                  player.togglePlayMode()
              }
-@@ -731,3 +790,53 @@
+@@ -731,3 +793,53 @@
          uiView.showsRouteButton = false
      }
  }
@@ -10198,6 +10208,2079 @@ diff --git a/Sonicove/Models.swift b/Sonicove/Models.swift
          let range = NSRange(line.startIndex..., in: line)
          regex?.enumerateMatches(in: line, options: [], range: range) { match, _, _ in
              guard let match else { return }
+diff --git a/Sonicove/MusicVideoPlayerView.swift b/Sonicove/MusicVideoPlayerView.swift
+new file mode 100644
+--- /dev/null
++++ b/Sonicove/MusicVideoPlayerView.swift
+@@ -0,0 +1,1154 @@
++import SwiftUI
++import UIKit
++import AVFoundation
++import AVKit
++
++// MARK: - 全局呈现（从任何页面弹出全屏 MV 播放器）
++
++final class MusicVideoPresenter {
++    static let shared = MusicVideoPresenter()
++
++    private var hosting: UIHostingController<MusicVideoPlayerScreen>?
++
++    private init() {}
++
++    var isPresenting: Bool { hosting != nil }
++
++    func present(song: Song) {
++        if let current = hosting {
++            hosting = nil
++            current.dismiss(animated: false) { [weak self] in
++                self?.presentFresh(song: song)
++            }
++            return
++        }
++        presentFresh(song: song)
++    }
++
++    private func presentFresh(song: Song) {
++        guard let top = Self.topViewController() else {
++            SonicoveLogger.shared.log("mv present: 找不到顶层控制器", level: .warn)
++            return
++        }
++        let screen = MusicVideoPlayerScreen(song: song) { [weak self] in
++            self?.dismiss()
++        }
++        let controller = UIHostingController(rootView: screen)
++        controller.modalPresentationStyle = .fullScreen
++        controller.view.backgroundColor = UIColor.black
++        hosting = controller
++        top.present(controller, animated: true)
++        SonicoveLogger.shared.log("mv present 《\(song.name)》 top=\(type(of: top))", level: .info)
++    }
++
++    func dismiss() {
++        guard let controller = hosting else { return }
++        hosting = nil
++        if controller.presentingViewController != nil {
++            controller.dismiss(animated: true)
++        }
++        SonicoveLogger.shared.log("mv dismiss", level: .info)
++    }
++
++    static func topViewController() -> UIViewController? {
++        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
++        let windows = scenes.flatMap { $0.windows }
++        let window = windows.first { $0.isKeyWindow } ?? windows.first
++        var top = window?.rootViewController
++        while let presented = top?.presentedViewController {
++            top = presented
++        }
++        return top
++    }
++}
++
++// MARK: - MV 播放控制器（AVPlayer + 与歌曲同步）
++
++final class MusicVideoPlaybackController: NSObject, ObservableObject {
++    enum AudioMode: String {
++        case mvOriginal = "mv"
++        case followSong = "song"
++
++        var title: String {
++            switch self {
++            case .mvOriginal: return "MV 原声"
++            case .followSong: return "跟随歌曲"
++            }
++        }
++    }
++
++    static let audioModeKey = "sonicove.mv.audioMode"
++    static let qualityKey = "sonicove.mv.quality"
++    static let offsetsKey = "sonicove.mv.offsets"
++
++    let player = AVPlayer()
++
++    @Published private(set) var song: Song
++    @Published private(set) var candidates: [MusicVideoCandidate] = []
++    @Published private(set) var activeCandidateID: String?
++    @Published private(set) var stream: MusicVideoStream?
++    @Published private(set) var activeVariant: MusicVideoVariant?
++    @Published private(set) var isLoading = true
++    @Published private(set) var isBuffering = false
++    @Published private(set) var isPlaying = false
++    @Published private(set) var currentTime: Double = 0
++    @Published private(set) var duration: Double = 0
++    @Published private(set) var statusMessage: String?
++    @Published private(set) var audioMode: AudioMode
++    @Published private(set) var preferredResolution: Int
++    @Published private(set) var offset: Double
++    @Published private(set) var songPausedByMV = false
++
++    private var loadTask: Task<Void, Never>?
++    private var syncTimer: Timer?
++    private var timeObserver: Any?
++    private var itemStatusObservation: NSKeyValueObservation?
++    private var timeControlObservation: NSKeyValueObservation?
++    private var endObserver: NSObjectProtocol?
++    private var failedCandidateIDs: Set<String> = []
++    private var autoFailoverCount = 0
++    private var didStop = false
++    private var seekInFlight = false
++
++    init(song: Song) {
++        self.song = song
++        let defaults = UserDefaults.standard
++        let modeRaw = defaults.string(forKey: Self.audioModeKey) ?? AudioMode.mvOriginal.rawValue
++        self.audioMode = AudioMode(rawValue: modeRaw) ?? .mvOriginal
++        let quality = defaults.integer(forKey: Self.qualityKey)
++        self.preferredResolution = quality > 0 ? quality : 1080
++        let stored = Self.storedOffset(for: song)
++        self.offset = stored
++        super.init()
++        player.automaticallyWaitsToMinimizeStalling = true
++        player.actionAtItemEnd = .none
++    }
++
++    // MARK: 偏移存档
++
++    static func storedOffset(for song: Song) -> Double {
++        let dict = (UserDefaults.standard.dictionary(forKey: offsetsKey) as? [String: Double]) ?? [:]
++        return dict[song.identityKey] ?? 0
++    }
++
++    private func storeOffset() {
++        var dict = (UserDefaults.standard.dictionary(forKey: Self.offsetsKey) as? [String: Double]) ?? [:]
++        if abs(offset) < 0.05 {
++            dict.removeValue(forKey: song.identityKey)
++        } else {
++            dict[song.identityKey] = offset
++        }
++        UserDefaults.standard.set(dict, forKey: Self.offsetsKey)
++    }
++
++    // MARK: 生命周期
++
++    func start() {
++        attachObservers()
++        startSyncTimer()
++        beginLoading(for: song)
++    }
++
++    func stop() {
++        guard !didStop else { return }
++        didStop = true
++        loadTask?.cancel()
++        loadTask = nil
++        syncTimer?.invalidate()
++        syncTimer = nil
++        itemStatusObservation?.invalidate()
++        itemStatusObservation = nil
++        timeControlObservation?.invalidate()
++        timeControlObservation = nil
++        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
++        endObserver = nil
++        if let timeObserver { player.removeTimeObserver(timeObserver) }
++        timeObserver = nil
++
++        let mvTime = player.currentTime().seconds
++        player.pause()
++        player.replaceCurrentItem(with: nil)
++
++        let pm = PlayerManager.shared
++        let maxSongTime = max(pm.duration, song.duration)
++        if audioMode == .mvOriginal {
++            if mvTime.isFinite, mvTime > 1 {
++                let songTarget = max(0, mvTime - offset)
++                pm.seek(to: maxSongTime > 1 ? min(songTarget, maxSongTime) : songTarget)
++            }
++            if songPausedByMV {
++                songPausedByMV = false
++                if !pm.isPlaying { pm.togglePlayPause() }
++            }
++        } else if mvTime.isFinite, mvTime > 1 {
++            let songTarget = max(0, mvTime - offset)
++            if abs(songTarget - pm.progress) > 1.0 {
++                pm.seek(to: maxSongTime > 1 ? min(songTarget, maxSongTime) : songTarget)
++            }
++        }
++        SonicoveLogger.shared.log("mv stop", level: .info)
++    }
++
++    // MARK: 观察者
++
++    private func attachObservers() {
++        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
++        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
++            guard let self, !self.didStop else { return }
++            let seconds = time.seconds
++            if seconds.isFinite {
++                let value = max(0, seconds)
++                if abs(value - self.currentTime) > 0.05 { self.currentTime = value }
++            }
++            if let itemDuration = self.player.currentItem?.duration.seconds, itemDuration.isFinite, itemDuration > 1 {
++                if abs(itemDuration - self.duration) > 0.3 { self.duration = itemDuration }
++            }
++        }
++        timeControlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] observed, _ in
++            let status = observed.timeControlStatus
++            DispatchQueue.main.async {
++                guard let self, !self.didStop else { return }
++                self.isPlaying = (status == .playing)
++                self.isBuffering = (status == .waitingToPlayAtSpecifiedRate)
++            }
++        }
++        endObserver = NotificationCenter.default.addObserver(
++            forName: .AVPlayerItemDidPlayToEndTime,
++            object: nil,
++            queue: .main
++        ) { [weak self] note in
++            guard let self, !self.didStop else { return }
++            guard let item = note.object as? AVPlayerItem, item === self.player.currentItem else { return }
++            if self.audioMode == .followSong {
++                self.resyncVideoToSong()
++            } else {
++                self.player.seek(to: .zero)
++                self.player.play()
++            }
++        }
++    }
++
++    private func startSyncTimer() {
++        syncTimer?.invalidate()
++        let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
++            self?.syncTick()
++        }
++        RunLoop.main.add(timer, forMode: .common)
++        syncTimer = timer
++    }
++
++    /// 跟随歌曲进度（仅「跟随歌曲」模式；原声模式由视频自己走）
++    private func syncTick() {
++        guard !didStop else { return }
++        let pm = PlayerManager.shared
++
++        if let current = pm.currentSong, current.identityKey != song.identityKey {
++            switchToSong(current)
++            return
++        }
++
++        guard let stream, player.currentItem != nil else { return }
++        guard audioMode == .followSong else { return }
++
++        let target = MusicVideoService.syncedTargetTime(
++            songTime: max(0, pm.progress + offset),
++            songDuration: pm.duration > 0 ? pm.duration : song.duration,
++            mvDuration: stream.duration > 2 ? stream.duration : (duration > 2 ? duration : nil)
++        )
++        let current = player.currentTime().seconds
++        if current.isFinite, abs(current - target) > 0.45, !seekInFlight {
++            seekInFlight = true
++            player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
++                DispatchQueue.main.async { self?.seekInFlight = false }
++            }
++        }
++        if pm.isPlaying {
++            if player.timeControlStatus == .paused { player.play() }
++        } else if player.timeControlStatus != .paused {
++            player.pause()
++        }
++    }
++
++    private func resyncVideoToSong() {
++        guard let stream else { return }
++        let pm = PlayerManager.shared
++        let target = MusicVideoService.syncedTargetTime(
++            songTime: max(0, pm.progress + offset),
++            songDuration: pm.duration > 0 ? pm.duration : song.duration,
++            mvDuration: stream.duration > 2 ? stream.duration : nil
++        )
++        seekInFlight = true
++        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
++            DispatchQueue.main.async { self?.seekInFlight = false }
++        }
++        if audioMode == .followSong {
++            if pm.isPlaying { player.play() } else { player.pause() }
++        }
++    }
++
++    // MARK: 加载 / 取流
++
++    private func beginLoading(for target: Song) {
++        loadTask?.cancel()
++        isLoading = true
++        statusMessage = "正在匹配 MV…"
++        let preferred = preferredResolution
++        loadTask = Task { [weak self] in
++            guard let self else { return }
++            let ranked = await MusicVideoService.shared.searchMatchingMVs(for: target)
++            if Task.isCancelled { return }
++            DispatchQueue.main.async { self.candidates = ranked }
++            if ranked.isEmpty {
++                DispatchQueue.main.async {
++                    guard !self.didStop, self.song.identityKey == target.identityKey else { return }
++                    self.isLoading = false
++                    self.statusMessage = "暂无《\(target.name)》的官方 MV"
++                }
++                SonicoveLogger.shared.log("mv none 《\(target.name)》/\(target.artists)", level: .info)
++                return
++            }
++            for candidate in ranked.prefix(4) {
++                if Task.isCancelled { return }
++                if let stream = await MusicVideoService.shared.resolveStream(for: candidate),
++                   let variant = MusicVideoService.selectVariant(from: stream.variants, preferredResolution: preferred) {
++                    if Task.isCancelled { return }
++                    DispatchQueue.main.async {
++                        guard !self.didStop, self.song.identityKey == target.identityKey else { return }
++                        self.install(stream: stream, variant: variant, candidateID: candidate.id)
++                    }
++                    return
++                }
++            }
++            if Task.isCancelled { return }
++            DispatchQueue.main.async {
++                guard !self.didStop, self.song.identityKey == target.identityKey else { return }
++                self.isLoading = false
++                self.statusMessage = "暂无《\(target.name)》的可播放 MV"
++            }
++        }
++    }
++
++    private func makeItem(for variant: MusicVideoVariant) -> AVPlayerItem {
++        if variant.headers.isEmpty {
++            return AVPlayerItem(url: variant.url)
++        }
++        let asset = AVURLAsset(url: variant.url, options: ["AVURLAssetHTTPHeaderFieldsKey": variant.headers])
++        return AVPlayerItem(asset: asset)
++    }
++
++    private func observeItem(_ item: AVPlayerItem) {
++        itemStatusObservation?.invalidate()
++        itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
++            let status = observed.status
++            let errorText = observed.error?.localizedDescription ?? "-"
++            DispatchQueue.main.async {
++                guard let self, !self.didStop else { return }
++                if status == .failed {
++                    SonicoveLogger.shared.log("mv item failed \(self.activeCandidateID ?? "-") err=\(errorText)", level: .warn)
++                    self.handlePlaybackFailure()
++                } else if status == .readyToPlay {
++                    self.isLoading = false
++                    if self.statusMessage != nil, self.stream != nil { self.statusMessage = nil }
++                }
++            }
++        }
++    }
++
++    private func install(stream: MusicVideoStream, variant: MusicVideoVariant, candidateID: String) {
++        self.stream = stream
++        self.activeVariant = variant
++        self.activeCandidateID = candidateID
++        self.isLoading = false
++        self.statusMessage = nil
++        self.currentTime = 0
++        self.duration = stream.duration > 2 ? stream.duration : 0
++
++        let item = makeItem(for: variant)
++        observeItem(item)
++        player.replaceCurrentItem(with: item)
++        player.isMuted = (audioMode == .followSong)
++
++        let start = startTime(for: stream)
++        player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
++            DispatchQueue.main.async { self?.beginPlaybackAfterSeek() }
++        }
++        SonicoveLogger.shared.log(
++            "mv install \(variant.resolution)P \(variant.label) start=\(String(format: "%.1f", start)) mode=\(audioMode.rawValue) host=\(variant.url.host ?? "-") platform=\(stream.platform.rawValue)",
++            level: .info
++        )
++    }
++
++    private func startTime(for stream: MusicVideoStream) -> Double {
++        let pm = PlayerManager.shared
++        return MusicVideoService.syncedTargetTime(
++            songTime: max(0, pm.progress + offset),
++            songDuration: pm.duration > 0 ? pm.duration : song.duration,
++            mvDuration: stream.duration > 2 ? stream.duration : nil
++        )
++    }
++
++    private func beginPlaybackAfterSeek() {
++        guard !didStop, player.currentItem != nil else { return }
++        let pm = PlayerManager.shared
++        if audioMode == .mvOriginal {
++            player.isMuted = false
++            if pm.isPlaying {
++                songPausedByMV = true
++                pm.togglePlayPause()
++            }
++            player.play()
++        } else {
++            player.isMuted = true
++            if pm.isPlaying {
++                player.play()
++            } else {
++                player.pause()
++            }
++        }
++    }
++
++    private func handlePlaybackFailure() {
++        if let active = activeCandidateID { failedCandidateIDs.insert(active) }
++        guard autoFailoverCount < 2,
++              let next = candidates.first(where: { !failedCandidateIDs.contains($0.id) }) else {
++            isLoading = false
++            statusMessage = "MV 视频流加载失败，请切换其他版本重试"
++            return
++        }
++        autoFailoverCount += 1
++        isLoading = true
++        statusMessage = "视频流加载失败，自动换源…"
++        let preferred = preferredResolution
++        loadTask?.cancel()
++        loadTask = Task { [weak self] in
++            guard let self else { return }
++            if let stream = await MusicVideoService.shared.resolveStream(for: next, forceRefresh: true),
++               let variant = MusicVideoService.selectVariant(from: stream.variants, preferredResolution: preferred) {
++                DispatchQueue.main.async {
++                    guard !self.didStop else { return }
++                    self.install(stream: stream, variant: variant, candidateID: next.id)
++                }
++                return
++            }
++            DispatchQueue.main.async {
++                guard !self.didStop else { return }
++                self.failedCandidateIDs.insert(next.id)
++                self.handlePlaybackFailure()
++            }
++        }
++    }
++
++    private func switchToSong(_ newSong: Song) {
++        SonicoveLogger.shared.log("mv follow track -> 《\(newSong.name)》", level: .info)
++        song = newSong
++        offset = Self.storedOffset(for: newSong)
++        candidates = []
++        activeCandidateID = nil
++        stream = nil
++        activeVariant = nil
++        failedCandidateIDs = []
++        autoFailoverCount = 0
++        player.pause()
++        player.replaceCurrentItem(with: nil)
++        duration = 0
++        currentTime = 0
++        beginLoading(for: newSong)
++    }
++
++    // MARK: 用户操作
++
++    func togglePlayPause() {
++        if audioMode == .followSong {
++            PlayerManager.shared.togglePlayPause()
++            return
++        }
++        guard player.currentItem != nil else { return }
++        if player.timeControlStatus == .playing {
++            player.pause()
++        } else {
++            player.play()
++        }
++    }
++
++    func seek(to seconds: Double) {
++        guard player.currentItem != nil else { return }
++        let upper = duration > 1 ? max(0, duration - 0.1) : seconds
++        let target = max(0, min(seconds, upper))
++        currentTime = target
++        seekInFlight = true
++        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
++            DispatchQueue.main.async { self?.seekInFlight = false }
++        }
++        if audioMode == .followSong {
++            let songTarget = max(0, target - offset)
++            PlayerManager.shared.seek(to: songTarget)
++        }
++    }
++
++    func selectCandidate(_ candidate: MusicVideoCandidate) {
++        guard candidate.id != activeCandidateID else { return }
++        let resumeTime = currentTime
++        isLoading = true
++        statusMessage = "正在切换版本…"
++        let preferred = preferredResolution
++        loadTask?.cancel()
++        loadTask = Task { [weak self] in
++            guard let self else { return }
++            guard let stream = await MusicVideoService.shared.resolveStream(for: candidate),
++                  let variant = MusicVideoService.selectVariant(from: stream.variants, preferredResolution: preferred) else {
++                DispatchQueue.main.async {
++                    guard !self.didStop else { return }
++                    self.isLoading = false
++                    self.statusMessage = "这个版本暂时取不到播放地址"
++                }
++                return
++            }
++            DispatchQueue.main.async {
++                guard !self.didStop else { return }
++                self.install(stream: stream, variant: variant, candidateID: candidate.id)
++                let upper = stream.duration > 2 ? max(0, stream.duration - 0.1) : resumeTime
++                self.seek(to: min(max(0, resumeTime), upper))
++            }
++        }
++    }
++
++    func selectVariant(_ variant: MusicVideoVariant) {
++        guard variant.id != activeVariant?.id, stream != nil else { return }
++        let resumeTime = currentTime
++        let wasPlaying = (player.timeControlStatus == .playing)
++        activeVariant = variant
++        let item = makeItem(for: variant)
++        observeItem(item)
++        player.replaceCurrentItem(with: item)
++        player.isMuted = (audioMode == .followSong)
++        player.seek(to: CMTime(seconds: resumeTime, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
++            DispatchQueue.main.async {
++                guard let self, !self.didStop else { return }
++                if wasPlaying || self.audioMode == .mvOriginal { self.player.play() }
++            }
++        }
++        SonicoveLogger.shared.log("mv quality -> \(variant.resolution)P", level: .info)
++    }
++
++    func setPreferredResolution(_ resolution: Int) {
++        preferredResolution = resolution
++        UserDefaults.standard.set(resolution, forKey: Self.qualityKey)
++        guard let stream else { return }
++        if let variant = MusicVideoService.selectVariant(from: stream.variants, preferredResolution: resolution) {
++            selectVariant(variant)
++        }
++    }
++
++    func toggleAudioMode() {
++        setAudioMode(audioMode == .mvOriginal ? .followSong : .mvOriginal)
++    }
++
++    func setAudioMode(_ mode: AudioMode) {
++        guard mode != audioMode else { return }
++        let pm = PlayerManager.shared
++        if mode == .followSong {
++            if songPausedByMV && !pm.isPlaying { pm.togglePlayPause() }
++            songPausedByMV = false
++            audioMode = mode
++            UserDefaults.standard.set(mode.rawValue, forKey: Self.audioModeKey)
++            player.isMuted = true
++            resyncVideoToSong()
++        } else {
++            audioMode = mode
++            UserDefaults.standard.set(mode.rawValue, forKey: Self.audioModeKey)
++            player.isMuted = false
++            if pm.isPlaying {
++                songPausedByMV = true
++                pm.togglePlayPause()
++            }
++            player.play()
++        }
++        SonicoveLogger.shared.log("mv audio mode -> \(mode.rawValue)", level: .info)
++    }
++
++    /// 偏移微调：MV 时间 = 歌曲时间 + offset
++    func adjustOffset(_ delta: Double) {
++        let next = max(-30, min(30, offset + delta))
++        guard abs(next - offset) > 0.0001 else { return }
++        offset = next
++        storeOffset()
++        SonicoveLogger.shared.log("mv offset -> \(String(format: "%.1f", offset))", level: .info)
++        if audioMode == .followSong {
++            resyncVideoToSong()
++        } else {
++            let pm = PlayerManager.shared
++            let target = max(0, pm.progress + offset)
++            seek(to: min(target, max(0, duration - 0.15)))
++        }
++    }
++}
++
++// MARK: - MV 全屏播放页
++
++struct MusicVideoPlayerScreen: View {
++    @StateObject private var controller: MusicVideoPlaybackController
++    private let onClose: () -> Void
++
++    @State private var showControls = true
++    @State private var showVersions = false
++    @State private var showQuality = false
++    @State private var showOffset = false
++    @State private var rotated = false
++    @State private var scrubbing = false
++    @State private var scrubValue: Double = 0
++    @State private var hideTask: DispatchWorkItem?
++
++    init(song: Song, onClose: @escaping () -> Void) {
++        _controller = StateObject(wrappedValue: MusicVideoPlaybackController(song: song))
++        self.onClose = onClose
++    }
++
++    var body: some View {
++        GeometryReader { geo in
++            let w = geo.size.width
++            let h = geo.size.height
++            let contentW = rotated ? h : w
++            let contentH = rotated ? w : h
++            ZStack {
++                Color.black
++                stage(width: contentW, height: contentH)
++                    .frame(width: contentW, height: contentH)
++                    .rotationEffect(.degrees(rotated ? 90 : 0))
++                    .position(x: w / 2, y: h / 2)
++            }
++            .frame(width: w, height: h)
++            .clipped()
++        }
++        .background(Color.black.ignoresSafeArea())
++        .ignoresSafeArea()
++        .preferredColorScheme(.dark)
++        .statusBar(hidden: true)
++        .onAppear {
++            controller.start()
++            scheduleHide()
++        }
++        .onDisappear {
++            cancelHide()
++            controller.stop()
++        }
++        .sheet(isPresented: $showVersions) {
++            MusicVideoVersionList(
++                songName: controller.song.name,
++                candidates: controller.candidates,
++                activeID: controller.activeCandidateID,
++                onSelect: { candidate in
++                    showVersions = false
++                    controller.selectCandidate(candidate)
++                    scheduleHide()
++                }
++            )
++            .preferredColorScheme(.dark)
++        }
++        .confirmationDialog("MV 清晰度", isPresented: $showQuality, titleVisibility: .visible) {
++            ForEach(qualityOptions, id: \.self) { option in
++                Button(option == 0 ? "自动" : "\(option)P") {
++                    controller.setPreferredResolution(option)
++                    scheduleHide()
++                }
++            }
++            Button("取消", role: .cancel) {}
++        }
++        .confirmationDialog("微调 MV 与歌曲对齐", isPresented: $showOffset, titleVisibility: .visible) {
++            Button("画面快 0.5 秒") { controller.adjustOffset(0.5) }
++            Button("画面慢 0.5 秒") { controller.adjustOffset(-0.5) }
++            Button("画面快 5 秒") { controller.adjustOffset(5) }
++            Button("画面慢 5 秒") { controller.adjustOffset(-5) }
++            Button("归零") { controller.adjustOffset(-controller.offset) }
++            Button("取消", role: .cancel) {}
++        } message: {
++            Text("MV 与歌曲进度不一致时使用（常见于带剧情片头的官方 MV），每首歌单独记忆。")
++        }
++    }
++
++    // MARK: 舞台
++
++    private func stage(width: CGFloat, height: CGFloat) -> some View {
++        ZStack {
++            MusicVideoLayerView(player: controller.player)
++                .frame(width: width, height: height)
++
++            if showControls {
++                controls(width: width, height: height)
++            } else {
++                Color.black.opacity(0.001)
++                    .frame(width: width, height: height)
++                    .contentShape(Rectangle())
++                    .onTapGesture { revealControls() }
++            }
++
++            statusOverlay
++        }
++        .frame(width: width, height: height)
++        .background(Color.black)
++    }
++
++    private func controls(width: CGFloat, height: CGFloat) -> some View {
++        VStack(spacing: 0) {
++            topBar
++            Spacer(minLength: 0)
++            if !controller.isLoading && controller.statusMessage == nil {
++                centerPlayButton
++                Spacer(minLength: 0)
++                bottomBar
++            } else {
++                Spacer(minLength: 0)
++            }
++        }
++        .padding(.horizontal, 16)
++        .padding(.top, rotated ? 14 : 52)
++        .padding(.bottom, rotated ? 14 : 22)
++        .frame(width: width, height: height)
++        .background(
++            LinearGradient(
++                colors: [Color.black.opacity(0.58), Color.black.opacity(0.06), Color.black.opacity(0.06), Color.black.opacity(0.66)],
++                startPoint: .top,
++                endPoint: .bottom
++            )
++        )
++        .contentShape(Rectangle())
++        .onTapGesture { hideControls() }
++    }
++
++    private var topBar: some View {
++        HStack(spacing: 10) {
++            Button {
++                SonicoveHaptics.tap()
++                close()
++            } label: {
++                Image(systemName: "xmark")
++                    .font(.system(size: 15, weight: .bold))
++                    .foregroundStyle(.white)
++                    .frame(width: 38, height: 38)
++                    .background(Circle().fill(Color.white.opacity(0.16)))
++                    .contentShape(Circle())
++            }
++            .buttonStyle(.plain)
++            .accessibilityLabel(Text("关闭"))
++
++            VStack(alignment: .leading, spacing: 2) {
++                Text(controller.song.name)
++                    .font(SonicoveFont.appFont(15, .semibold))
++                    .foregroundStyle(.white)
++                    .lineLimit(1)
++                Text(subtitleText)
++                    .font(SonicoveFont.appFont(12))
++                    .foregroundStyle(.white.opacity(0.66))
++                    .lineLimit(1)
++            }
++
++            Spacer(minLength: 6)
++
++            if let variant = controller.activeVariant {
++                Text("\(variant.resolution)P")
++                    .font(SonicoveFont.appFont(12, .semibold))
++                    .foregroundStyle(.white.opacity(0.9))
++                    .padding(.horizontal, 9)
++                    .frame(height: 26)
++                    .background(Capsule().fill(Color.white.opacity(0.16)))
++            }
++
++            Button {
++                SonicoveHaptics.tap()
++                rotated.toggle()
++                scheduleHide()
++            } label: {
++                Image(systemName: rotated ? "rectangle.portrait" : "rectangle.landscape")
++                    .font(.system(size: 15, weight: .semibold))
++                    .foregroundStyle(.white)
++                    .frame(width: 38, height: 38)
++                    .background(Circle().fill(Color.white.opacity(0.16)))
++                    .contentShape(Circle())
++            }
++            .buttonStyle(.plain)
++            .accessibilityLabel(Text("旋转画面"))
++        }
++    }
++
++    private var centerPlayButton: some View {
++        Button {
++            SonicoveHaptics.tap()
++            controller.togglePlayPause()
++            scheduleHide()
++        } label: {
++            Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
++                .font(.system(size: 25, weight: .bold))
++                .foregroundStyle(.white)
++                .frame(width: 66, height: 66)
++                .background(Circle().fill(Color.black.opacity(0.45)))
++        }
++        .buttonStyle(.plain)
++    }
++
++    private var bottomBar: some View {
++        VStack(spacing: 12) {
++            scrubber
++            HStack(spacing: 8) {
++                pillButton(
++                    icon: controller.audioMode == .mvOriginal ? "music.note" : "music.note.list",
++                    title: controller.audioMode.title
++                ) {
++                    controller.toggleAudioMode()
++                    scheduleHide()
++                }
++                pillButton(icon: "list.bullet.rectangle", title: "版本 \(versionText)") {
++                    cancelHide()
++                    showVersions = true
++                }
++                pillButton(icon: "rectangle.stack", title: qualityText) {
++                    cancelHide()
++                    showQuality = true
++                }
++                pillButton(icon: "clock.arrow.circlepath", title: offsetText) {
++                    cancelHide()
++                    showOffset = true
++                }
++            }
++        }
++    }
++
++    private var scrubber: some View {
++        VStack(spacing: 2) {
++            Slider(
++                value: Binding(
++                    get: {
++                        let upper = max(controller.duration, 1)
++                        let value = scrubbing ? scrubValue : controller.currentTime
++                        return min(max(value, 0), upper)
++                    },
++                    set: { newValue in scrubValue = newValue }
++                ),
++                in: 0...max(controller.duration, 1),
++                onEditingChanged: { editing in
++                    if editing {
++                        scrubbing = true
++                        scrubValue = controller.currentTime
++                        cancelHide()
++                    } else {
++                        scrubbing = false
++                        controller.seek(to: scrubValue)
++                        scheduleHide()
++                    }
++                }
++            )
++            .accentColor(.white)
++            HStack {
++                Text(Self.timeText(scrubbing ? scrubValue : controller.currentTime))
++                Spacer(minLength: 0)
++                Text("-" + Self.timeText(max(0, controller.duration - (scrubbing ? scrubValue : controller.currentTime))))
++            }
++            .font(.system(size: 11, weight: .medium, design: .monospaced))
++            .foregroundStyle(.white.opacity(0.72))
++        }
++    }
++
++    private func pillButton(icon: String, title: String, action: @escaping () -> Void) -> some View {
++        Button {
++            SonicoveHaptics.tap()
++            action()
++        } label: {
++            HStack(spacing: 5) {
++                Image(systemName: icon)
++                    .font(.system(size: 12, weight: .semibold))
++                Text(title)
++                    .font(SonicoveFont.appFont(12, .semibold))
++                    .lineLimit(1)
++                    .minimumScaleFactor(0.75)
++            }
++            .foregroundStyle(.white)
++            .padding(.horizontal, 10)
++            .frame(maxWidth: .infinity)
++            .frame(height: 34)
++            .background(Capsule().fill(Color.white.opacity(0.16)))
++            .contentShape(Capsule())
++        }
++        .buttonStyle(.plain)
++    }
++
++    @ViewBuilder
++    private var statusOverlay: some View {
++        if controller.isLoading || controller.isBuffering {
++            VStack(spacing: 12) {
++                ProgressView()
++                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
++                if controller.isLoading, let message = controller.statusMessage {
++                    Text(message)
++                        .font(SonicoveFont.appFont(13, .medium))
++                        .foregroundStyle(.white.opacity(0.88))
++                        .multilineTextAlignment(.center)
++                }
++            }
++            .padding(.horizontal, 20)
++            .padding(.vertical, 16)
++            .background(
++                RoundedRectangle(cornerRadius: 16, style: .continuous)
++                    .fill(Color.black.opacity(0.6))
++            )
++        } else if let message = controller.statusMessage {
++            VStack(spacing: 14) {
++                Image(systemName: "play.slash")
++                    .font(.system(size: 30, weight: .semibold))
++                    .foregroundStyle(.white.opacity(0.82))
++                Text(message)
++                    .font(SonicoveFont.appFont(14, .medium))
++                    .foregroundStyle(.white.opacity(0.9))
++                    .multilineTextAlignment(.center)
++                HStack(spacing: 10) {
++                    if !controller.candidates.isEmpty {
++                        Button("换个版本") {
++                            cancelHide()
++                            showVersions = true
++                        }
++                        .buttonStyle(MusicVideoCapsuleButtonStyle(filled: false))
++                    }
++                    Button("关闭") {
++                        close()
++                    }
++                    .buttonStyle(MusicVideoCapsuleButtonStyle(filled: true))
++                }
++            }
++            .padding(.horizontal, 22)
++            .padding(.vertical, 20)
++            .background(
++                RoundedRectangle(cornerRadius: 20, style: .continuous)
++                    .fill(Color.black.opacity(0.68))
++            )
++            .padding(.horizontal, 30)
++        }
++    }
++
++    // MARK: 派生文案
++
++    private var subtitleText: String {
++        var parts: [String] = []
++        if !controller.song.artists.isEmpty { parts.append(controller.song.artists) }
++        if let platform = controller.stream?.platform.displayName { parts.append(platform + " MV") }
++        parts.append(controller.audioMode == .mvOriginal ? "MV 原声" : "跟随歌曲")
++        return parts.joined(separator: " · ")
++    }
++
++    private var versionText: String {
++        let total = controller.candidates.count
++        guard total > 0 else { return "-" }
++        if let index = controller.candidates.firstIndex(where: { $0.id == controller.activeCandidateID }) {
++            return "\(index + 1)/\(total)"
++        }
++        return "1/\(total)"
++    }
++
++    private var qualityText: String {
++        if let variant = controller.activeVariant { return "\(variant.resolution)P" }
++        return controller.preferredResolution > 0 ? "\(controller.preferredResolution)P" : "清晰度"
++    }
++
++    private var offsetText: String {
++        if abs(controller.offset) < 0.05 { return "偏移 0" }
++        return String(format: "偏移 %+.1f", controller.offset)
++    }
++
++    private var qualityOptions: [Int] {
++        var options: [Int] = [0]
++        let resolutions = Set((controller.stream?.variants ?? []).map { $0.resolution })
++        for value in resolutions.sorted(by: >) where !options.contains(value) {
++            options.append(value)
++        }
++        return options
++    }
++
++    private static func timeText(_ seconds: Double) -> String {
++        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
++        let total = Int(seconds.rounded())
++        return String(format: "%d:%02d", total / 60, total % 60)
++    }
++
++    // MARK: 控件自动隐藏
++
++    private func scheduleHide() {
++        hideTask?.cancel()
++        let work = DispatchWorkItem {
++            guard !showVersions, !showQuality, !showOffset, !scrubbing, !controller.isLoading else { return }
++            if showControls {
++                withAnimation(.easeInOut(duration: 0.22)) { showControls = false }
++            }
++        }
++        hideTask = work
++        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5, execute: work)
++    }
++
++    private func cancelHide() {
++        hideTask?.cancel()
++        hideTask = nil
++    }
++
++    private func revealControls() {
++        withAnimation(.easeInOut(duration: 0.18)) { showControls = true }
++        scheduleHide()
++    }
++
++    private func hideControls() {
++        cancelHide()
++        withAnimation(.easeInOut(duration: 0.22)) { showControls = false }
++    }
++
++    private func close() {
++        cancelHide()
++        controller.stop()
++        onClose()
++    }
++}
++
++// MARK: - 视频图层（AVPlayerLayer）
++
++struct MusicVideoLayerView: UIViewRepresentable {
++    let player: AVPlayer
++
++    func makeUIView(context: Context) -> MusicVideoLayerContainer {
++        let view = MusicVideoLayerContainer()
++        view.backgroundColor = .black
++        view.playerLayer.videoGravity = .resizeAspect
++        view.playerLayer.player = player
++        return view
++    }
++
++    func updateUIView(_ uiView: MusicVideoLayerContainer, context: Context) {
++        if uiView.playerLayer.player !== player {
++            uiView.playerLayer.player = player
++        }
++        if uiView.playerLayer.videoGravity != .resizeAspect {
++            uiView.playerLayer.videoGravity = .resizeAspect
++        }
++    }
++}
++
++final class MusicVideoLayerContainer: UIView {
++    override class var layerClass: AnyClass { AVPlayerLayer.self }
++
++    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
++}
++
++// MARK: - 版本列表
++
++struct MusicVideoVersionList: View {
++    let songName: String
++    let candidates: [MusicVideoCandidate]
++    let activeID: String?
++    let onSelect: (MusicVideoCandidate) -> Void
++
++    @Environment(\.dismiss) private var dismiss
++
++    var body: some View {
++        NavigationView {
++            List {
++                Section {
++                    ForEach(candidates) { candidate in
++                        Button {
++                            SonicoveHaptics.tap()
++                            onSelect(candidate)
++                        } label: {
++                            row(candidate)
++                        }
++                        .buttonStyle(.plain)
++                    }
++                } header: {
++                    Text("《\(songName)》共 \(candidates.count) 个 MV 版本，按匹配度排序")
++                }
++            }
++            .listStyle(.insetGrouped)
++            .navigationTitle("选择 MV 版本")
++            .navigationBarTitleDisplayMode(.inline)
++            .toolbar {
++                ToolbarItem(placement: .cancellationAction) {
++                    Button("关闭") { dismiss() }
++                }
++            }
++        }
++    }
++
++    private func row(_ candidate: MusicVideoCandidate) -> some View {
++        HStack(spacing: 12) {
++            ZStack {
++                RoundedRectangle(cornerRadius: 8, style: .continuous)
++                    .fill(Color.secondary.opacity(0.18))
++                if let url = candidate.hit.coverURL {
++                    AsyncImage(url: url) { image in
++                        image.resizable().scaledToFill()
++                    } placeholder: {
++                        Color.clear
++                    }
++                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
++                } else {
++                    Image(systemName: "music.note")
++                        .font(.system(size: 16, weight: .semibold))
++                        .foregroundStyle(.secondary)
++                }
++            }
++            .frame(width: 54, height: 54)
++            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
++
++            VStack(alignment: .leading, spacing: 3) {
++                Text(candidate.hit.title)
++                    .font(SonicoveFont.appFont(14, .semibold))
++                    .foregroundStyle(.primary)
++                    .lineLimit(1)
++                Text(candidate.hit.artist)
++                    .font(SonicoveFont.appFont(12))
++                    .foregroundStyle(.secondary)
++                    .lineLimit(1)
++                HStack(spacing: 6) {
++                    Text(candidate.hit.platform.displayName)
++                        .font(SonicoveFont.appFont(11, .semibold))
++                        .foregroundStyle(Color.sonicoveAmber)
++                    if candidate.hit.duration > 0 {
++                        Text(Self.durationText(candidate.hit.duration))
++                            .font(SonicoveFont.appFont(11))
++                            .foregroundStyle(.secondary)
++                    }
++                    if candidate.hit.isOfficialDirect {
++                        Text("官方直连")
++                            .font(SonicoveFont.appFont(11, .semibold))
++                            .foregroundStyle(.green)
++                    }
++                    Text("匹配 \(candidate.score)")
++                        .font(SonicoveFont.appFont(11))
++                        .foregroundStyle(.secondary)
++                }
++            }
++
++            Spacer(minLength: 4)
++
++            if candidate.id == activeID {
++                Image(systemName: "checkmark.circle.fill")
++                    .font(.system(size: 17, weight: .semibold))
++                    .foregroundStyle(Color.sonicoveAmber)
++            }
++        }
++        .contentShape(Rectangle())
++    }
++
++    private static func durationText(_ seconds: Double) -> String {
++        let total = max(0, Int(seconds.rounded()))
++        return String(format: "%d:%02d", total / 60, total % 60)
++    }
++}
++
++// MARK: - 胶囊按钮样式
++
++struct MusicVideoCapsuleButtonStyle: ButtonStyle {
++    let filled: Bool
++
++    func makeBody(configuration: Configuration) -> some View {
++        configuration.label
++            .font(SonicoveFont.appFont(14, .semibold))
++            .foregroundStyle(filled ? Color.black : Color.white)
++            .padding(.horizontal, 18)
++            .frame(height: 36)
++            .background(
++                Capsule().fill(filled ? Color.white : Color.white.opacity(0.18))
++            )
++            .opacity(configuration.isPressed ? 0.75 : 1)
++    }
++}
+diff --git a/Sonicove/MusicVideoService.swift b/Sonicove/MusicVideoService.swift
+new file mode 100644
+--- /dev/null
++++ b/Sonicove/MusicVideoService.swift
+@@ -0,0 +1,909 @@
++import Foundation
++import UIKit
++
++// MARK: - MV 平台（全部公开免登录接口）
++
++enum MusicVideoPlatform: String, CaseIterable, Hashable {
++    case netease
++    case qq
++    case kugou
++
++    var displayName: String {
++        switch self {
++        case .netease: return "网易云"
++        case .qq: return "QQ音乐"
++        case .kugou: return "酷狗"
++        }
++    }
++
++    var referer: String {
++        switch self {
++        case .netease: return "https://music.163.com/"
++        case .qq: return "https://y.qq.com/"
++        case .kugou: return "https://www.kugou.com/"
++        }
++    }
++}
++
++// MARK: - MV 数据模型
++
++struct MusicVideoVariant: Identifiable, Hashable {
++    let resolution: Int
++    let label: String
++    let url: URL
++    let headers: [String: String]
++
++    var id: String { "\(resolution)|\(url.absoluteString)" }
++}
++
++struct MusicVideoStream: Hashable {
++    let id: String
++    let platform: MusicVideoPlatform
++    let title: String
++    let artist: String
++    let coverURL: URL?
++    let duration: TimeInterval
++    let variants: [MusicVideoVariant]
++}
++
++struct MusicVideoHit: Hashable {
++    let id: String
++    let platform: MusicVideoPlatform
++    let title: String
++    let artist: String
++    let coverURL: URL?
++    let duration: TimeInterval
++    let isOfficialDirect: Bool
++}
++
++struct MusicVideoCandidate: Identifiable, Hashable {
++    let hit: MusicVideoHit
++    let score: Int
++
++    var id: String { "\(hit.platform.rawValue):\(hit.id)" }
++}
++
++// MARK: - MV 匹配打分（标题 / 歌手 / 时长严格校验）
++
++enum MusicVideoMatchScorer {
++    static let mvNoiseTerms: [String] = [
++        "official music video", "official video", "official mv", "music video",
++        "官方完整版", "官方高清版", "官方版", "官方mv", "官方", "完整版", "高清版",
++        "高画质", "超清", "音乐录影带", "mv版", "mv", "4k", "1080p", "720p", "hd"
++    ]
++
++    static let coverSpamTerms: [String] = [
++        "翻唱", "cover", "钢琴版", "吉他弹唱", "伴奏", "消音", "混剪", "舞蹈翻跳",
++        "手势舞", "reaction", "教学", "教程", "扒谱", "唢呐版", "二胡版", "卡点",
++        "预告", "teaser", "花絮", "making", "广场舞", "演唱会"
++    ]
++
++    static let liveStageTerms: [String] = [
++        "live", "现场", "演唱会", "音乐节", "跨年", "晚会", "巡演", "不插电", "acoustic"
++    ]
++
++    static let storyCutTerms: [String] = ["剧情版", "微电影", "故事版"]
++
++    /// 常见华语歌手英文别名 → 简体中文名（用于搜索与匹配）
++    static let artistAliasMap: [String: String] = [
++        "jaychou": "周杰伦", "easonchan": "陈奕迅", "jjlin": "林俊杰",
++        "gem": "邓紫棋", "gemtang": "邓紫棋", "mayday": "五月天",
++        "fayewong": "王菲", "andylau": "刘德华", "jackycheung": "张学友",
++        "lesliecheung": "张国荣", "jokerxue": "薛之谦", "leehomwang": "王力宏",
++        "wangleehom": "王力宏", "stefaniesun": "孙燕姿", "amei": "张惠妹",
++        "zhanghuimei": "张惠妹", "jolintsai": "蔡依林", "hebetien": "田馥甄",
++        "yogalin": "林宥嘉", "ronghaoli": "李荣浩", "lironghao": "李荣浩",
++        "davidtao": "陶喆", "khalilfong": "方大同", "silencewang": "汪苏泷",
++        "huachenyu": "华晨宇", "zhoushen": "周深", "charliezhou": "周深",
++        "tanyachua": "蔡健雅", "fishleong": "梁静茹", "karenmok": "莫文蔚",
++        "aaronkwok": "郭富城", "leonlai": "黎明", "hackenlee": "李克勤",
++        "miriamyeung": "杨千嬅", "joeyyung": "容祖儿", "hinscheung": "张敬轩",
++        "terencelam": "林家谦", "crowdlu": "卢广仲", "wubai": "伍佰",
++        "sodagreen": "苏打绿", "oaeen": "苏打绿", "accusefive": "告五人",
++        "sunsetrollercoaster": "落日飞车", "ericchou": "周兴哲"
++    ]
++
++    /// 繁体 → 简体（ICU 内置转换），对齐大陆 MV 曲库
++    static func toSimplifiedChinese(_ raw: String) -> String {
++        guard !raw.isEmpty else { return raw }
++        return raw.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? raw
++    }
++
++    static func normalizeAlnumCJK(_ raw: String) -> String {
++        guard !raw.isEmpty else { return "" }
++        var out = ""
++        for scalar in toSimplifiedChinese(raw).lowercased().unicodeScalars {
++            if CharacterSet.alphanumerics.contains(scalar)
++                || (0x4E00...0x9FFF).contains(scalar.value)
++                || (0x3400...0x4DBF).contains(scalar.value)
++                || (0x3040...0x30FF).contains(scalar.value)
++                || (0xAC00...0xD7AF).contains(scalar.value) {
++                out.unicodeScalars.append(scalar)
++            }
++        }
++        return out
++    }
++
++    /// 搜索友好歌手名：繁体转简体 + 英文别名映射
++    static func searchFriendlyArtist(_ raw: String) -> String {
++        let simp = toSimplifiedChinese(raw).trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !simp.isEmpty else { return "" }
++        if let mapped = artistAliasMap[normalizeAlnumCJK(simp)] { return mapped }
++        return simp
++    }
++
++    /// 去掉《》/MV 噪声词/括号里的 MV 标记后的核心标题
++    static func coreTitle(_ raw: String) -> String {
++        var s = toSimplifiedChinese(raw).lowercased()
++            .replacingOccurrences(of: "《", with: "")
++            .replacingOccurrences(of: "》", with: "")
++        let pattern = #"[(\[（【][^)\]）】]*(mv|official|video|官方|完整|高清|超清|4k|1080p|720p|hd)[^)\]）】]*[)\]）】]"#
++        if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
++            let range = NSRange(s.startIndex..<s.endIndex, in: s)
++            s = regex.stringByReplacingMatches(in: s, options: [], range: range, withTemplate: " ")
++        }
++        for term in mvNoiseTerms where !term.isEmpty {
++            s = s.replacingOccurrences(of: term, with: " ")
++        }
++        return normalizeAlnumCJK(s)
++    }
++
++    /// 去掉全部括号内容后的标题（(Live) / (feat. X) 等）
++    static func baseTitleWithoutParens(_ raw: String) -> String {
++        let simplified = toSimplifiedChinese(raw)
++        let pattern = #"[(\[（【][^)\]）】]*[)\]）】]"#
++        var stripped = simplified
++        if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
++            let range = NSRange(simplified.startIndex..<simplified.endIndex, in: simplified)
++            stripped = regex.stringByReplacingMatches(in: simplified, options: [], range: range, withTemplate: " ")
++        }
++        return coreTitle(stripped)
++    }
++
++    /// 标题分段：整标题 / 去括号 / 按 `/`、`|`、` - ` 拆开的中英文别名
++    static func titleSegments(_ raw: String, excludingArtistTokens artistSet: Set<String> = []) -> [String] {
++        var result: [String] = []
++        func appendIfValid(_ value: String) {
++            guard !value.isEmpty, !artistSet.contains(value), !result.contains(value) else { return }
++            result.append(value)
++        }
++        let simplified = toSimplifiedChinese(raw)
++        appendIfValid(coreTitle(simplified))
++        appendIfValid(baseTitleWithoutParens(simplified))
++
++        let splitPattern = #"\s*[/／|｜]\s*|\s+[-—–]\s+"#
++        if let regex = try? NSRegularExpression(pattern: splitPattern, options: []) {
++            let range = NSRange(simplified.startIndex..<simplified.endIndex, in: simplified)
++            let replaced = regex.stringByReplacingMatches(in: simplified, options: [], range: range, withTemplate: "\u{001F}")
++            let parts = replaced.components(separatedBy: "\u{001F}")
++            if parts.count > 1 {
++                for part in parts {
++                    appendIfValid(coreTitle(part))
++                    appendIfValid(baseTitleWithoutParens(part))
++                }
++            }
++        }
++        return result
++    }
++
++    static func artistTokens(_ raw: String) -> [String] {
++        var simplified = toSimplifiedChinese(raw)
++        for pair in [(" feat. ", "/"), (" feat ", "/"), (" ft. ", "/"), (" vs ", "/"), (" x ", "/"), ("&", "/")] {
++            simplified = simplified.replacingOccurrences(of: pair.0, with: pair.1, options: .caseInsensitive)
++        }
++        let separators = CharacterSet(charactersIn: "/、,，+×·;；|")
++        var tokens: [String] = []
++        for part in simplified.components(separatedBy: separators) {
++            let norm = normalizeAlnumCJK(part)
++            guard !norm.isEmpty else { continue }
++            if !tokens.contains(norm) { tokens.append(norm) }
++            if let alias = artistAliasMap[norm], !tokens.contains(alias) { tokens.append(alias) }
++        }
++        return tokens
++    }
++
++    /// 给单个候选打分；返回 nil 表示不合格
++    static func score(
++        hit: MusicVideoHit,
++        songTitle: String,
++        songArtist: String,
++        songDuration: TimeInterval,
++        songPlatform: MusicVideoPlatform?
++    ) -> Int? {
++        let targetArtists = artistTokens(songArtist)
++        let candArtists = artistTokens(hit.artist)
++        let artistTokenSet = Set(targetArtists + candArtists)
++
++        let targetBase = baseTitleWithoutParens(songTitle)
++        let candBase = baseTitleWithoutParens(hit.title)
++        guard !targetBase.isEmpty, !candBase.isEmpty else { return nil }
++
++        // 过滤 13 秒宣传片 ID / 试听片段
++        if songDuration > 60 && hit.duration > 0 && hit.duration < 45 && !hit.isOfficialDirect { return nil }
++
++        let targetSegs = titleSegments(songTitle, excludingArtistTokens: artistTokenSet)
++        let candSegs = titleSegments(hit.title, excludingArtistTokens: artistTokenSet)
++        let targetSegSet = Set(targetSegs)
++        let candSegSet = Set(candSegs)
++
++        let titleExact = !targetSegSet.isDisjoint(with: candSegSet)
++        let titleContains: Bool = {
++            if titleExact { return true }
++            for ts in targetSegs {
++                for cs in candSegs {
++                    let shorter = min(ts.count, cs.count)
++                    let longer = max(ts.count, cs.count)
++                    guard shorter >= 2 else { continue }
++                    guard Double(longer) <= Double(shorter) * 1.65 else { continue }
++                    if cs.contains(ts) || ts.contains(cs) { return true }
++                }
++            }
++            return false
++        }()
++
++        let lowerSong = toSimplifiedChinese(songTitle).lowercased()
++        let lowerCand = toSimplifiedChinese(hit.title).lowercased()
++        let isFanSpam = coverSpamTerms.contains { term in
++            lowerCand.contains(term) && !lowerSong.contains(term)
++        }
++        if isFanSpam && !hit.isOfficialDirect { return nil }
++
++        // 歌手必须匹配
++        var artistMatched = false
++        let normCandTitle = normalizeAlnumCJK(hit.title)
++        for target in targetArtists {
++            for cand in candArtists {
++                if target == cand || (min(target.count, cand.count) >= 2 && (target.contains(cand) || cand.contains(target))) {
++                    artistMatched = true
++                    break
++                }
++            }
++            if artistMatched { break }
++            if target.count >= 2 && normCandTitle.contains(target) {
++                artistMatched = true
++                break
++            }
++        }
++
++        let songIsLive = liveStageTerms.contains { lowerSong.contains($0) }
++        let candIsLive = liveStageTerms.contains { lowerCand.contains($0) }
++        let candIsStory = storyCutTerms.contains { lowerCand.contains($0) } && !storyCutTerms.contains { lowerSong.contains($0) }
++
++        var timeline = 0
++        if songDuration > 30 && hit.duration > 30 {
++            let diff = abs(hit.duration - songDuration)
++            if diff <= 4.0 {
++                timeline += 32
++            } else if diff <= 12.0 {
++                timeline += 16
++            } else if diff <= 26.0 {
++                timeline += 4
++            } else if diff > 150.0 {
++                timeline -= 28
++            } else if diff > 55.0 {
++                timeline -= 10
++            }
++        }
++        if songIsLive != candIsLive { timeline -= 36 }
++        if candIsStory { timeline -= 20 }
++
++        if hit.isOfficialDirect {
++            var direct = 128 + timeline
++            if titleExact { direct += 20 }
++            if artistMatched { direct += 15 }
++            if let songPlatform, songPlatform == hit.platform { direct += 8 }
++            if !titleExact && !titleContains && !artistMatched { return nil }
++            return max(direct, 80)
++        }
++
++        guard titleExact || titleContains else { return nil }
++        if !targetArtists.isEmpty && !artistMatched { return nil }
++
++        var total = timeline
++        total += titleExact ? 65 : 38
++        if artistMatched {
++            total += 45
++        } else if targetArtists.isEmpty && titleExact && targetBase.count >= 3 {
++            total += 20
++        }
++        if lowerCand.contains("official") || lowerCand.contains("官方") { total += 10 }
++        if let songPlatform, songPlatform == hit.platform { total += 8 }
++        return total >= 80 ? total : nil
++    }
++
++    static func rankCandidates(
++        _ hits: [MusicVideoHit],
++        songTitle: String,
++        songArtist: String,
++        songDuration: TimeInterval,
++        songPlatform: MusicVideoPlatform?
++    ) -> [MusicVideoCandidate] {
++        var best: [String: MusicVideoCandidate] = [:]
++        for hit in hits {
++            guard let s = score(hit: hit, songTitle: songTitle, songArtist: songArtist, songDuration: songDuration, songPlatform: songPlatform) else { continue }
++            let key = "\(hit.platform.rawValue):\(hit.id)"
++            if let existing = best[key], existing.score >= s { continue }
++            best[key] = MusicVideoCandidate(hit: hit, score: s)
++        }
++        return best.values.sorted { lhs, rhs in
++            if lhs.score != rhs.score { return lhs.score > rhs.score }
++            if lhs.hit.isOfficialDirect != rhs.hit.isOfficialDirect { return lhs.hit.isOfficialDirect }
++            return lhs.hit.title < rhs.hit.title
++        }
++    }
++}
++
++// MARK: - 三平台公开接口（免登录）
++
++enum MusicVideoNativeResolver {
++    static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
++
++    private static let session: URLSession = {
++        let config = URLSessionConfiguration.ephemeral
++        config.timeoutIntervalForRequest = 8
++        config.timeoutIntervalForResource = 16
++        config.httpShouldSetCookies = false
++        config.httpCookieAcceptPolicy = .never
++        config.requestCachePolicy = .reloadIgnoringLocalCacheData
++        config.httpMaximumConnectionsPerHost = 6
++        return URLSession(configuration: config)
++    }()
++
++    // MARK: 工具
++
++    static func encodeQuery(_ value: String) -> String {
++        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
++        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
++    }
++
++    static func secureHTTPS(_ raw: String) -> String {
++        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
++        if trimmed.lowercased().hasPrefix("http://") {
++            return "https://" + trimmed.dropFirst("http://".count)
++        }
++        return trimmed
++    }
++
++    static func stripEmphasisTags(_ raw: String) -> String {
++        raw.replacingOccurrences(of: "<em>", with: "")
++            .replacingOccurrences(of: "</em>", with: "")
++            .replacingOccurrences(of: "<b>", with: "")
++            .replacingOccurrences(of: "</b>", with: "")
++            .trimmingCharacters(in: .whitespacesAndNewlines)
++    }
++
++    static func qualityLabel(_ resolution: Int) -> String {
++        if resolution >= 1080 { return "1080P 超清" }
++        if resolution >= 720 { return "720P 高清" }
++        return "480P 流畅"
++    }
++
++    static func intValue(_ any: Any?) -> Int? {
++        if let v = any as? Int { return v }
++        if let v = any as? NSNumber { return v.intValue }
++        if let s = any as? String { return Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) }
++        return nil
++    }
++
++    static func doubleValue(_ any: Any?) -> Double? {
++        if let v = any as? Double { return v }
++        if let v = any as? NSNumber { return v.doubleValue }
++        if let s = any as? String, let v = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) { return v }
++        return nil
++    }
++
++    static func stringValue(_ any: Any?) -> String {
++        if let s = any as? String { return s }
++        if let v = any as? Int { return String(v) }
++        if let v = any as? NSNumber { return v.stringValue }
++        return ""
++    }
++
++    private static func unwrapJSONP(_ text: String) -> [String: Any]? {
++        guard let first = text.firstIndex(of: "("), let last = text.lastIndex(of: ")"), first < last else { return nil }
++        let inner = String(text[text.index(after: first)..<last])
++        guard let data = inner.data(using: .utf8) else { return nil }
++        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
++    }
++
++    private static func fetchJSON(
++        url: URL,
++        method: String = "GET",
++        headers: [String: String] = [:],
++        body: Data? = nil,
++        timeout: TimeInterval = 8
++    ) async -> [String: Any]? {
++        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
++        request.httpMethod = method
++        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
++        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
++        request.setValue("close", forHTTPHeaderField: "Connection")
++        for (key, value) in headers {
++            request.setValue(value, forHTTPHeaderField: key)
++        }
++        if let body { request.httpBody = body }
++        do {
++            let (data, _) = try await session.data(for: request)
++            guard !data.isEmpty else { return nil }
++            if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] { return obj }
++            if let text = String(data: data, encoding: .utf8) { return unwrapJSONP(text) }
++            return nil
++        } catch {
++            return nil
++        }
++    }
++
++    // MARK: 搜索
++
++    static func search(platform: MusicVideoPlatform, title: String, artist: String, neteaseID: Int?, limit: Int) async -> [MusicVideoHit] {
++        let simpTitle = MusicVideoMatchScorer.toSimplifiedChinese(title).trimmingCharacters(in: .whitespacesAndNewlines)
++        let simpArtist = MusicVideoMatchScorer.searchFriendlyArtist(artist)
++        let query = [simpTitle, simpArtist].filter { !$0.isEmpty }.joined(separator: " ")
++        guard !query.isEmpty else { return [] }
++        switch platform {
++        case .netease:
++            return await searchNetEase(query: query, title: simpTitle, artist: simpArtist, neteaseID: neteaseID, limit: limit)
++        case .qq:
++            return await searchQQ(query: query, limit: limit)
++        case .kugou:
++            return await searchKugou(query: query, limit: limit)
++        }
++    }
++
++    // MARK: 取流
++
++    static func resolveStream(platform: MusicVideoPlatform, mvID: String, title: String, artist: String, coverURL: String?, duration: TimeInterval) async -> MusicVideoStream? {
++        let cleanID = mvID.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !cleanID.isEmpty else { return nil }
++        switch platform {
++        case .netease:
++            return await resolveNetEaseStream(mvID: cleanID, title: title, artist: artist, coverURL: coverURL, duration: duration)
++        case .qq:
++            return await resolveQQStream(vid: cleanID, title: title, artist: artist, coverURL: coverURL, duration: duration)
++        case .kugou:
++            return await resolveKugouStream(hash: cleanID, title: title, artist: artist, coverURL: coverURL, duration: duration)
++        }
++    }
++
++    // MARK: 网易云
++
++    private static func fetchNetEaseSearch(query: String, type: Int, limit: Int) async -> [String: Any]? {
++        if let url = URL(string: "https://music.163.com/api/search/get?s=\(encodeQuery(query))&type=\(type)&limit=\(limit)&offset=0"),
++           let json = await fetchJSON(url: url, headers: ["Referer": "https://music.163.com/"]),
++           let result = json["result"] as? [String: Any], !result.isEmpty {
++            return json
++        }
++        guard let postURL = URL(string: "https://music.163.com/api/search/get") else { return nil }
++        let form = "s=\(encodeQuery(query))&type=\(type)&limit=\(limit)&offset=0"
++        return await fetchJSON(
++            url: postURL,
++            method: "POST",
++            headers: [
++                "Referer": "https://music.163.com/",
++                "Content-Type": "application/x-www-form-urlencoded",
++                "Cookie": "os=pc; appver=2.9.7"
++            ],
++            body: Data(form.utf8)
++        )
++    }
++
++    private static func searchNetEase(query: String, title: String, artist: String, neteaseID: Int?, limit: Int) async -> [MusicVideoHit] {
++        var out: [MusicVideoHit] = []
++        var seen = Set<String>()
++
++        // ① 网易云歌曲自带的官方 MV：直接查歌曲详情拿 mvid
++        if let neteaseID, neteaseID > 0,
++           let url = URL(string: "https://music.163.com/api/song/detail?ids=[\(neteaseID)]"),
++           let json = await fetchJSON(url: url, headers: ["Referer": "https://music.163.com/"]),
++           let songs = json["songs"] as? [[String: Any]],
++           let first = songs.first {
++            let mvid = intValue(first["mvid"]) ?? intValue(first["mv"]) ?? 0
++            if mvid > 0 {
++                let idStr = String(mvid)
++                seen.insert(idStr)
++                out.append(MusicVideoHit(id: idStr, platform: .netease, title: title, artist: artist, coverURL: nil, duration: 0, isOfficialDirect: true))
++            }
++        }
++
++        async let songSearch = fetchNetEaseSearch(query: query, type: 1, limit: 5)
++        async let mvSearch = fetchNetEaseSearch(query: query, type: 1004, limit: max(5, limit))
++
++        if let json = await songSearch, let result = json["result"] as? [String: Any], let songs = result["songs"] as? [[String: Any]] {
++            for s in songs {
++                let mvid = intValue(s["mvid"]) ?? intValue(s["mv"]) ?? 0
++                guard mvid > 0 else { continue }
++                let idStr = String(mvid)
++                guard seen.insert(idStr).inserted else { continue }
++                let name = stringValue(s["name"]).trimmingCharacters(in: .whitespacesAndNewlines)
++                guard !name.isEmpty else { continue }
++                let artistsList = (s["artists"] as? [[String: Any]]) ?? (s["ar"] as? [[String: Any]]) ?? []
++                let artistName = artistsList.compactMap { stringValue($0["name"]) }.joined(separator: " / ")
++                var cover: URL?
++                if let album = (s["album"] as? [String: Any]) ?? (s["al"] as? [String: Any]) {
++                    let pic = stringValue(album["picUrl"])
++                    if !pic.isEmpty { cover = URL(string: secureHTTPS(pic)) }
++                }
++                let durMS = doubleValue(s["duration"]) ?? doubleValue(s["dt"]) ?? 0
++                out.append(MusicVideoHit(id: idStr, platform: .netease, title: name, artist: artistName.isEmpty ? artist : artistName, coverURL: cover, duration: durMS > 1000 ? durMS / 1000 : durMS, isOfficialDirect: true))
++            }
++        }
++
++        if let json = await mvSearch, let result = json["result"] as? [String: Any], let mvs = result["mvs"] as? [[String: Any]] {
++            for m in mvs {
++                let mvID = intValue(m["id"]) ?? 0
++                guard mvID > 0 else { continue }
++                let idStr = String(mvID)
++                guard seen.insert(idStr).inserted else { continue }
++                let name = stringValue(m["name"]).trimmingCharacters(in: .whitespacesAndNewlines)
++                guard !name.isEmpty else { continue }
++                let artistsList = (m["artists"] as? [[String: Any]]) ?? []
++                let artistName = artistsList.compactMap { stringValue($0["name"]) }.joined(separator: " / ")
++                let finalArtist = artistName.isEmpty ? stringValue(m["artistName"]) : artistName
++                let pic = stringValue(m["cover"])
++                let durMS = doubleValue(m["duration"]) ?? 0
++                out.append(MusicVideoHit(id: idStr, platform: .netease, title: name, artist: finalArtist, coverURL: pic.isEmpty ? nil : URL(string: secureHTTPS(pic)), duration: durMS > 1000 ? durMS / 1000 : durMS, isOfficialDirect: false))
++            }
++        }
++        return out
++    }
++
++    private static func resolveNetEaseStream(mvID: String, title: String, artist: String, coverURL: String?, duration: TimeInterval) async -> MusicVideoStream? {
++        let headers = ["Referer": "https://music.163.com/"]
++        var streamTitle = title
++        var streamArtist = artist
++        var streamCover = coverURL.flatMap { URL(string: secureHTTPS($0)) }
++        var streamDuration = duration
++
++        if let url = URL(string: "https://music.163.com/api/mv/detail?id=\(encodeQuery(mvID))&type=mp4"),
++           let json = await fetchJSON(url: url, headers: headers),
++           let data = json["data"] as? [String: Any] {
++            let name = stringValue(data["name"]).trimmingCharacters(in: .whitespacesAndNewlines)
++            if !name.isEmpty { streamTitle = name }
++            let artistName = stringValue(data["artistName"]).trimmingCharacters(in: .whitespacesAndNewlines)
++            if !artistName.isEmpty { streamArtist = artistName }
++            let coverRaw = stringValue(data["cover"])
++            if !coverRaw.isEmpty { streamCover = URL(string: secureHTTPS(coverRaw)) }
++            let durMS = doubleValue(data["duration"]) ?? 0
++            if durMS > 1000 { streamDuration = durMS / 1000 }
++
++            let brs = data["brs"] as? [String: Any] ?? [:]
++            var variants: [MusicVideoVariant] = []
++            var seen = Set<String>()
++            for res in [1080, 720, 480, 240] {
++                let raw = stringValue(brs[String(res)])
++                guard raw.lowercased().hasPrefix("http://") || raw.lowercased().hasPrefix("https://") else { continue }
++                let safe = secureHTTPS(raw)
++                guard seen.insert(safe).inserted, let u = URL(string: safe) else { continue }
++                variants.append(MusicVideoVariant(resolution: res, label: qualityLabel(res), url: u, headers: headers))
++            }
++            if !variants.isEmpty {
++                return MusicVideoStream(id: mvID, platform: .netease, title: streamTitle, artist: streamArtist, coverURL: streamCover, duration: streamDuration, variants: variants)
++            }
++        }
++
++        // 兜底：逐档询问播放地址
++        var variants: [MusicVideoVariant] = []
++        var seen = Set<String>()
++        for res in [1080, 720, 480] {
++            guard let url = URL(string: "https://music.163.com/api/song/enhance/play/mv/url?id=\(encodeQuery(mvID))&r=\(res)"),
++                  let json = await fetchJSON(url: url, headers: headers),
++                  let data = json["data"] as? [String: Any] else { continue }
++            let raw = stringValue(data["url"])
++            guard raw.lowercased().hasPrefix("http://") || raw.lowercased().hasPrefix("https://") else { continue }
++            let safe = secureHTTPS(raw)
++            guard seen.insert(safe).inserted, let u = URL(string: safe) else { continue }
++            let actual = max(240, intValue(data["r"]).flatMap { $0 > 0 ? $0 : nil } ?? res)
++            variants.append(MusicVideoVariant(resolution: actual, label: qualityLabel(actual), url: u, headers: headers))
++        }
++        guard !variants.isEmpty else { return nil }
++        return MusicVideoStream(id: mvID, platform: .netease, title: streamTitle, artist: streamArtist, coverURL: streamCover, duration: streamDuration, variants: variants)
++    }
++
++    // MARK: QQ 音乐（免登录 client_search_cp?t=12 + gosrf.Stream.MvUrlProxy）
++
++    private static func searchQQ(query: String, limit: Int) async -> [MusicVideoHit] {
++        guard let url = URL(string: "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=\(max(5, limit))&w=\(encodeQuery(query))&format=json&t=12"),
++              let json = await fetchJSON(url: url, headers: ["Referer": "https://y.qq.com/"]) else {
++            return []
++        }
++        guard let data = json["data"] as? [String: Any],
++              let mv = data["mv"] as? [String: Any],
++              let list = mv["list"] as? [[String: Any]] else {
++            return []
++        }
++        var out: [MusicVideoHit] = []
++        var seen = Set<String>()
++        for item in list {
++            let vid = stringValue(item["v_id"] ?? item["vid"]).trimmingCharacters(in: .whitespacesAndNewlines)
++            guard !vid.isEmpty, seen.insert(vid).inserted else { continue }
++            let title = stripEmphasisTags(stringValue(item["mv_name"] ?? item["name"]))
++            guard !title.isEmpty else { continue }
++            let singer = stripEmphasisTags(stringValue(item["singer_name"] ?? item["singerName"]))
++            let pic = stringValue(item["mv_pic_url"])
++            let dur = doubleValue(item["duration"]) ?? 0
++            out.append(MusicVideoHit(id: vid, platform: .qq, title: title, artist: singer, coverURL: pic.isEmpty ? nil : URL(string: secureHTTPS(pic)), duration: dur, isOfficialDirect: false))
++        }
++        return out
++    }
++
++    private static func resolveQQStream(vid: String, title: String, artist: String, coverURL: String?, duration: TimeInterval) async -> MusicVideoStream? {
++        guard let url = URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg") else { return nil }
++        let payload: [String: Any] = [
++            "comm": ["ct": 24, "cv": 4747474],
++            "getMvUrl": [
++                "module": "gosrf.Stream.MvUrlProxy",
++                "method": "GetMvUrls",
++                "param": ["vids": [vid], "request_typet": 10001]
++            ]
++        ]
++        guard let body = try? JSONSerialization.data(withJSONObject: payload),
++              let json = await fetchJSON(
++                url: url,
++                method: "POST",
++                headers: ["Content-Type": "application/json", "Referer": "https://y.qq.com/"],
++                body: body
++              ) else {
++            return nil
++        }
++        guard let getMvUrl = json["getMvUrl"] as? [String: Any],
++              let dataMap = getMvUrl["data"] as? [String: Any],
++              let entry = dataMap[vid] as? [String: Any],
++              let mp4List = entry["mp4"] as? [[String: Any]] else {
++            return nil
++        }
++        let tiers: [(types: [Int], resolution: Int)] = [
++            ([40, 50], 1080),
++            ([30], 720),
++            ([20], 480),
++            ([10], 360)
++        ]
++        let headers = ["Referer": "https://y.qq.com/"]
++        var variants: [MusicVideoVariant] = []
++        var seenRes = Set<Int>()
++        for tier in tiers {
++            guard !seenRes.contains(tier.resolution) else { continue }
++            for item in mp4List {
++                let filetype = intValue(item["filetype"]) ?? 0
++                guard tier.types.contains(filetype) else { continue }
++                let urls = (item["freeflow_url"] as? [String] ?? [])
++                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
++                    .filter { $0.lowercased().hasPrefix("http://") || $0.lowercased().hasPrefix("https://") }
++                // 优先 https 镜像，否则保留原始 http（HTTP-only CDN 不成功）
++                guard let chosen = urls.first(where: { $0.lowercased().hasPrefix("https://") }) ?? urls.first,
++                      let streamURL = URL(string: chosen) else { continue }
++                seenRes.insert(tier.resolution)
++                variants.append(MusicVideoVariant(resolution: tier.resolution, label: qualityLabel(tier.resolution), url: streamURL, headers: headers))
++                break
++            }
++        }
++        guard !variants.isEmpty else { return nil }
++        return MusicVideoStream(id: vid, platform: .qq, title: title, artist: artist, coverURL: coverURL.flatMap { URL(string: secureHTTPS($0)) }, duration: duration, variants: variants)
++    }
++
++    // MARK: 酷狗（mv_search + mv.php，保留原始 HTTP CDN 协议）
++
++    private static func searchKugou(query: String, limit: Int) async -> [MusicVideoHit] {
++        guard let url = URL(string: "https://mvsearch.kugou.com/mv_search?keyword=\(encodeQuery(query))&page=1&pagesize=\(max(5, limit))&platform=WebFilter"),
++              let json = await fetchJSON(url: url, headers: ["Referer": "https://www.kugou.com/"]) else {
++            return []
++        }
++        guard let data = json["data"] as? [String: Any],
++              let lists = data["lists"] as? [[String: Any]] else {
++            return []
++        }
++        var out: [MusicVideoHit] = []
++        var seen = Set<String>()
++        for item in lists {
++            let hash = stringValue(item["MvHash"] ?? item["Hash"]).trimmingCharacters(in: .whitespacesAndNewlines)
++            guard !hash.isEmpty, seen.insert(hash.uppercased()).inserted else { continue }
++            let title = stripEmphasisTags(stringValue(item["MvName"]))
++            guard !title.isEmpty else { continue }
++            let singer = stripEmphasisTags(stringValue(item["SingerName"]))
++            let pic = stringValue(item["Pic"]).replacingOccurrences(of: "{size}", with: "400")
++            let dur = doubleValue(item["Duration"]) ?? 0
++            out.append(MusicVideoHit(id: hash, platform: .kugou, title: title, artist: singer, coverURL: pic.isEmpty ? nil : URL(string: secureHTTPS(pic)), duration: dur, isOfficialDirect: false))
++        }
++        return out
++    }
++
++    private static func resolveKugouStream(hash: String, title: String, artist: String, coverURL: String?, duration: TimeInterval) async -> MusicVideoStream? {
++        guard let url = URL(string: "https://m.kugou.com/app/i/mv.php?cmd=100&hash=\(encodeQuery(hash))&ismp3=1&ext=mp4"),
++              let json = await fetchJSON(url: url, headers: ["Referer": "https://www.kugou.com/"]) else {
++            return nil
++        }
++        guard let mvdata = json["mvdata"] as? [String: Any] else { return nil }
++        let rqURL = stringValue((mvdata["rq"] as? [String: Any])?["downurl"]).trimmingCharacters(in: .whitespacesAndNewlines)
++        let hasRQ = rqURL.lowercased().hasPrefix("http://") || rqURL.lowercased().hasPrefix("https://")
++        let mapping: [(key: String, resolution: Int)] = [
++            ("rq", 1080),
++            ("sq", hasRQ ? 720 : 1080),
++            ("hd", 720),
++            ("sd", 480),
++            ("le", 480)
++        ]
++        let headers = ["Referer": "https://www.kugou.com/"]
++        var variants: [MusicVideoVariant] = []
++        var seenRes = Set<Int>()
++        for entry in mapping {
++            guard !seenRes.contains(entry.resolution), let node = mvdata[entry.key] as? [String: Any] else { continue }
++            let primary = stringValue(node["downurl"]).trimmingCharacters(in: .whitespacesAndNewlines)
++            let backups = (node["backupdownurl"] as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
++            // 重要：酷狗 CDN 必须保留原始协议，改 https 会 TLS 证书不匹配
++            let candidates = ([primary] + backups).filter { $0.lowercased().hasPrefix("http://") || $0.lowercased().hasPrefix("https://") }
++            guard let chosen = candidates.first, let streamURL = URL(string: chosen) else { continue }
++            seenRes.insert(entry.resolution)
++            variants.append(MusicVideoVariant(resolution: entry.resolution, label: qualityLabel(entry.resolution), url: streamURL, headers: headers))
++        }
++        guard !variants.isEmpty else { return nil }
++        let songName = stringValue(json["songname"]).trimmingCharacters(in: .whitespacesAndNewlines)
++        let singer = stringValue(json["singer"]).trimmingCharacters(in: .whitespacesAndNewlines)
++        return MusicVideoStream(
++            id: hash,
++            platform: .kugou,
++            title: title.isEmpty ? songName : title,
++            artist: artist.isEmpty ? singer : artist,
++            coverURL: coverURL.flatMap { URL(string: secureHTTPS($0)) },
++            duration: duration,
++            variants: variants
++        )
++    }
++}
++
++// MARK: - MV 服务（候选搜索 + 取流 + 缓存）
++
++final class MusicVideoService {
++    static let shared = MusicVideoService()
++
++    private struct CachedCandidates {
++        let candidates: [MusicVideoCandidate]
++        let at: Date
++    }
++
++    private struct CachedStream {
++        let stream: MusicVideoStream?
++        let at: Date
++    }
++
++    private let lock = NSLock()
++    private var candidateCache: [String: CachedCandidates] = [:]
++    private var streamCache: [String: CachedStream] = [:]
++    private let positiveTTL: TimeInterval = 20 * 60
++    private let negativeTTL: TimeInterval = 3 * 60
++
++    private init() {}
++
++    static func cacheKey(for song: Song) -> String {
++        let title = MusicVideoMatchScorer.toSimplifiedChinese(song.name).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
++        let artist = MusicVideoMatchScorer.toSimplifiedChinese(song.artists).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
++        return "\(song.source.rawValue):\(song.identityKey):\(title)|\(artist)"
++    }
++
++    private static func platform(for source: SongSource) -> MusicVideoPlatform? {
++        switch source {
++        case .netease: return .netease
++        case .qq: return .qq
++        case .kugou: return .kugou
++        default: return nil
++        }
++    }
++
++    /// 主歌手名（`A / B / C` 取第一个）
++    private static func primaryArtist(of song: Song) -> String {
++        let first = song.artists.components(separatedBy: "/").first ?? song.artists
++        return first.trimmingCharacters(in: .whitespacesAndNewlines)
++    }
++
++    // MARK: 搜索候选
++
++    func cachedCandidates(for song: Song) -> [MusicVideoCandidate]? {
++        let key = Self.cacheKey(for: song)
++        lock.lock()
++        let cached = candidateCache[key]
++        lock.unlock()
++        guard let cached else { return nil }
++        let ttl = cached.candidates.isEmpty ? negativeTTL : positiveTTL
++        guard Date().timeIntervalSince(cached.at) < ttl else { return nil }
++        return cached.candidates
++    }
++
++    func searchMatchingMVs(for song: Song, forceRefresh: Bool = false) async -> [MusicVideoCandidate] {
++        let key = Self.cacheKey(for: song)
++        if !forceRefresh, let cached = cachedCandidates(for: song) {
++            return cached
++        }
++
++        let title = song.name
++        let artist = Self.primaryArtist(of: song)
++        let neteaseID: Int? = song.source == .netease ? song.id : nil
++
++        var all: [MusicVideoHit] = []
++        await withTaskGroup(of: [MusicVideoHit].self) { group in
++            for platform in MusicVideoPlatform.allCases {
++                group.addTask {
++                    await MusicVideoNativeResolver.search(platform: platform, title: title, artist: artist, neteaseID: neteaseID, limit: 8)
++                }
++            }
++            for await hits in group {
++                all.append(contentsOf: hits)
++            }
++        }
++
++        let ranked = MusicVideoMatchScorer.rankCandidates(
++            all,
++            songTitle: title,
++            songArtist: song.artists,
++            songDuration: song.duration,
++            songPlatform: Self.platform(for: song.source)
++        )
++        lock.lock()
++        candidateCache[key] = CachedCandidates(candidates: ranked, at: Date())
++        lock.unlock()
++        let top = ranked.first.map { "\($0.hit.platform.rawValue):\($0.hit.id)(\($0.score))" } ?? "-"
++        SonicoveLogger.shared.log("mv search 《\(song.name)》/\(song.artists) raw=\(all.count) ranked=\(ranked.count) top=\(top)", level: .info)
++        return ranked
++    }
++
++    // MARK: 取流
++
++    func resolveStream(for candidate: MusicVideoCandidate, forceRefresh: Bool = false) async -> MusicVideoStream? {
++        let key = candidate.id
++        if !forceRefresh {
++            lock.lock()
++            let cached = streamCache[key]
++            lock.unlock()
++            if let cached {
++                let ttl = cached.stream != nil ? positiveTTL : negativeTTL
++                if Date().timeIntervalSince(cached.at) < ttl { return cached.stream }
++            }
++        }
++
++        let hit = candidate.hit
++        let stream = await MusicVideoNativeResolver.resolveStream(
++            platform: hit.platform,
++            mvID: hit.id,
++            title: hit.title,
++            artist: hit.artist,
++            coverURL: hit.coverURL?.absoluteString,
++            duration: hit.duration
++        )
++        lock.lock()
++        streamCache[key] = CachedStream(stream: stream, at: Date())
++        lock.unlock()
++        if let stream {
++            let tiers = stream.variants.map { "\($0.resolution)P" }.joined(separator: "/")
++            SonicoveLogger.shared.log("mv stream \(hit.platform.rawValue):\(hit.id) -> \(stream.variants.count) 档 \(tiers)", level: .info)
++        } else {
++            SonicoveLogger.shared.log("mv stream \(hit.platform.rawValue):\(hit.id) 无可用流", level: .warn)
++        }
++        return stream
++    }
++
++    func clearCache() {
++        lock.lock()
++        candidateCache.removeAll()
++        streamCache.removeAll()
++        lock.unlock()
++    }
++
++    // MARK: 工具
++
++    /// 从可用清晰度里选一档（首选档找不到则降档，再不行取最高）
++    static func selectVariant(from variants: [MusicVideoVariant], preferredResolution: Int) -> MusicVideoVariant? {
++        guard !variants.isEmpty else { return nil }
++        let sorted = variants.sorted { $0.resolution > $1.resolution }
++        let target = preferredResolution > 0 ? preferredResolution : 1080
++        if let exact = sorted.first(where: { $0.resolution == target }) { return exact }
++        if let atOrBelow = sorted.first(where: { $0.resolution <= target }) { return atOrBelow }
++        return sorted.last
++    }
++
++    /// 计算与歌曲进度同步的 MV 时间：正片 1:1 跟歌，短片（mv 比歌短 15s 以上）按 mv 时长循环
++    static func syncedTargetTime(songTime: TimeInterval, songDuration: TimeInterval, mvDuration: TimeInterval?) -> TimeInterval {
++        guard songTime.isFinite, songTime >= 0 else { return 0 }
++        guard let mvDur = mvDuration, mvDur.isFinite, mvDur > 2 else { return songTime }
++        if songDuration > mvDur + 15, songTime >= mvDur {
++            return songTime.truncatingRemainder(dividingBy: mvDur)
++        }
++        return min(songTime, max(0, mvDur - 0.15))
++    }
++}
 diff --git a/Sonicove/NetEaseAPI.swift b/Sonicove/NetEaseAPI.swift
 --- a/Sonicove/NetEaseAPI.swift
 +++ b/Sonicove/NetEaseAPI.swift
@@ -14166,7 +16249,17 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
 --- a/Sonicove/PlayerView.swift
 +++ b/Sonicove/PlayerView.swift
-@@ -1161,6 +1161,9 @@
+@@ -1022,6 +1022,9 @@
+             Button("取消", role: .cancel) {}
+         }
+         .confirmationDialog("更多操作", isPresented: $showNativeMoreActions, titleVisibility: .visible) {
++            Button("看 MV") {
++                openMusicVideo()
++            }
+             Button("定时关闭") {
+                 showSleepTimer = true
+             }
+@@ -1161,6 +1164,9 @@
          }
      }
  
@@ -14176,7 +16269,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
      @ViewBuilder
      private func iPadLandscapeLyricsColumn(geo: GeometryProxy) -> some View {
          Group {
-@@ -1170,7 +1173,9 @@
+@@ -1170,7 +1176,9 @@
                      lyrics: lyrics,
                      primary: landscapeApplePrimaryColor,
                      secondary: landscapeAppleSecondaryColor,
@@ -14187,7 +16280,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                  ) { line in
                      SonicoveHaptics.tap()
                      seekToLyric(line)
-@@ -1184,11 +1189,11 @@
+@@ -1184,11 +1192,11 @@
                      secondary: lyricDimColor,
                      gradientStart: lyricGradStart,
                      gradientEnd: lyricGradEnd,
@@ -14201,7 +16294,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      offsetX: CGFloat(lyricOffsetX),
                      anchor: lyricAnchor,
                      glowColorOverride: lyricGlowColor,
-@@ -1196,7 +1201,8 @@
+@@ -1196,7 +1204,8 @@
                      blurAmount: CGFloat(lyricBlurAmount),
                      tilt: CGFloat(lyricTilt),
                      tiltY: CGFloat(lyricTiltY),
@@ -14211,7 +16304,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                  ) { line in
                      SonicoveHaptics.tap()
                      seekToLyric(line)
-@@ -1218,7 +1224,7 @@
+@@ -1218,7 +1227,7 @@
              } else {
                  ScrollViewReader { proxy in
                      ScrollView(showsIndicators: false) {
@@ -14220,7 +16313,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                              Color.clear.frame(height: max(vinylLyricsLineSlotHeight * CGFloat(VinylLayoutDefaults.lyricTopRows), vinylLyricsViewportHeight * 0.18))
                              ForEach(lyrics.indices, id: \.self) { index in
                                  vinylLyricLine(lyrics[index], index: index, isFocused: vinylCurrentVisualIndex == index, proxy: proxy)
-@@ -1799,7 +1805,7 @@
+@@ -1799,7 +1808,7 @@
                      .font(SonicoveFont.appFont(12, .semibold))
                      .foregroundStyle(palette.secondary)
                      .lineLimit(1)
@@ -14229,7 +16322,35 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      .font(SonicoveFont.appFont(10))
                      .foregroundStyle(palette.secondary.opacity(0.85))
                      .lineLimit(1)
-@@ -2313,15 +2319,17 @@
+@@ -1879,6 +1888,9 @@
+ 
+             Divider().overlay(Color.white.opacity(0.12))
+ 
++            moreActionRow("看 MV", systemName: "play.rectangle") {
++                openMusicVideo()
++            }
+             moreActionRow("定时关闭", systemName: player.sleepTimerRemaining > 0 ? "moon.zzz.fill" : "moon.zzz") {
+                 showMoreActions = false
+                 showSleepTimer = true
+@@ -1918,6 +1930,17 @@
+         withAnimation(.spring(response: 0.22, dampingFraction: 0.9)) {
+             showMoreActions = true
+         }
++    }
++
++    /// 看这首歌的官方 MV（网易云 / QQ音乐 / 酷狗 三平台自动匹配）
++    private func openMusicVideo() {
++        guard let song else {
++            ToastCenter.shared.show("当前没有正在播放的歌曲")
++            return
++        }
++        showMoreActions = false
++        SonicoveHaptics.tap()
++        MusicVideoPresenter.shared.present(song: song)
+     }
+ 
+     private func moreActionRow(_ title: String, systemName: String, action: @escaping () -> Void) -> some View {
+@@ -2313,15 +2336,17 @@
          let isSelected = vinylSelectedLyricIndex == index || (vinylIsDraggingLyrics && isFocused)
          let visualFocus = isFocused || isSelected
          let isActive = vinylCurrentLyricIndex == index
@@ -14256,7 +16377,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      Text(sonicoveTimeString(line.time))
                          .font(SonicoveFont.appFont(11, .semibold, .monospaced))
                          .foregroundStyle(albumArtistForeground.opacity(0.82))
-@@ -2340,15 +2348,15 @@
+@@ -2340,15 +2365,15 @@
              }
              if visualFocus, let translation = line.translation, !translation.isEmpty {
                  Text(translation)
@@ -14276,7 +16397,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          .blur(radius: visualFocus ? 0 : 0.7)
          .onTapGesture {
              scheduleVinylLyricSelection(index)
-@@ -2874,21 +2882,26 @@
+@@ -2874,21 +2899,26 @@
      /// 封面下歌词阅览：最多 5 行，跟随当前播放行自动滚动预览
      private var lyricPreviewBox: some View {
          let rows = lyricPreviewRows
@@ -14308,7 +16429,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                              .foregroundStyle(item.isCurrent ? albumPreviewForeground : albumPreviewDimForeground)
                              .lineLimit(1)
                              .minimumScaleFactor(0.7)
-@@ -2898,7 +2911,7 @@
+@@ -2898,7 +2928,7 @@
                  }
              }
          }
@@ -14317,7 +16438,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          .padding(.horizontal, 40)
          .contentShape(Rectangle())
          .onTapGesture { toggleLyrics() }
-@@ -4411,6 +4424,11 @@
+@@ -4411,6 +4441,11 @@
                      return vinylLayoutData[layoutPart.rawValue]
                          ?? VinylPlayerLayoutStore.defaultEntry(for: layoutPart)
                  case .classic:
@@ -14329,7 +16450,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      return layoutData[layoutPart.rawValue]
                          ?? PlayerLayoutStore.defaultEntry(for: layoutPart)
                  }
-@@ -4428,6 +4446,12 @@
+@@ -4428,6 +4463,12 @@
                  case .vinyl, .record:
                      vinylLayoutData[layoutPart.rawValue] = value
                  case .classic:
@@ -14342,7 +16463,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      layoutData[layoutPart.rawValue] = value
                  }
              }
-@@ -4437,12 +4461,14 @@
+@@ -4437,12 +4478,14 @@
      private var unifiedLayoutXRange: ClosedRange<CGFloat> {
          if layoutEditorUsesIPadLandscape && UIDevice.current.userInterfaceIdiom == .pad { return -300...300 }
          if layoutEditorStyle == .appleMusic { return -240...240 }
@@ -14357,7 +16478,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          return layoutYRange
      }
  
-@@ -5173,8 +5199,16 @@
+@@ -5173,8 +5216,16 @@
              cacheKey = "qq:\(song.qqMid ?? song.identityKey)"
          } else if song.source == .kuwo || song.source == .migu {
              cacheKey = "\(song.source.rawValue):\(song.id)"
@@ -14374,7 +16495,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          }
          if let cached = LyricsCache.shared.value(for: cacheKey) {
              apply(LyricParser.parse(
-@@ -5202,6 +5236,12 @@
+@@ -5202,6 +5253,12 @@
              if let lrc = try? await AdditionalCatalogSearchAPI.lyric(for: song), !lrc.isEmpty {
                  apply(LyricParser.parse(lrc))
                  LyricsCache.shared.save(lyric: lrc, translation: nil, for: cacheKey)
@@ -14387,7 +16508,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
              }
          } else {
              if let (lrc, tlyric, yrc) = try? await NetEaseAPI.shared.lyricWithTranslation(id: song.id) {
-@@ -5608,6 +5648,8 @@
+@@ -5608,6 +5665,8 @@
      var tiltY: CGFloat = 0
      /// 歌词进度偏移（秒）：正数提前、负数延后
      var lyricOffset: CGFloat = 0
@@ -14396,7 +16517,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
      let onTapLine: (LyricLine) -> Void
  
      /// 长按歌词进入多选复制模式（可多选 / 全选复制）
-@@ -5842,10 +5884,11 @@
+@@ -5842,10 +5901,11 @@
                      radius: isCurrent ? glowRadius : 0
                  )
                  .blur(radius: blurRadius)
@@ -14411,7 +16532,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
              if let translationText, !translationText.isEmpty {
                  Text(translationText)
                      .font(SonicoveFont.appFont(size * 0.68, .regular))
-@@ -6676,12 +6719,19 @@
+@@ -6676,12 +6736,19 @@
      private var layoutCard: some View {
          settingCard("自定义布局") {
              Button {
@@ -18642,7 +20763,7 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
      }
  
      private var isNativeClean: Bool {
-@@ -60,24 +102,28 @@
+@@ -60,24 +102,33 @@
              }
              .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
              Spacer(minLength: 0)
@@ -18671,6 +20792,11 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
          }
          .contextMenu {
              Button {
++                MusicVideoPresenter.shared.present(song: song)
++            } label: {
++                Label("看 MV", systemImage: "play.rectangle")
++            }
++            Button {
 +                showDownload = true
 +            } label: {
 +                Label("下载", systemImage: "arrow.down.circle")
@@ -18679,7 +20805,7 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
                  player.playNext(song)
              } label: {
                  Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
-@@ -86,6 +132,19 @@
+@@ -86,6 +137,19 @@
                  showAddToPlaylist = true
              } label: {
                  Label("添加到歌单", systemImage: "text.badge.plus")
@@ -18699,7 +20825,7 @@ diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
              }
              if !isCurrent {
                  Button {
-@@ -109,20 +168,55 @@
+@@ -109,20 +173,55 @@
  
      var body: some View {
          let _ = theme.accent
@@ -20094,8 +22220,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.133"
-+        CURRENT_PROJECT_VERSION: "133"
++        MARKETING_VERSION: "0.0.134"
++        CURRENT_PROJECT_VERSION: "134"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
