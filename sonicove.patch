@@ -10201,7 +10201,89 @@ diff --git a/Sonicove/Models.swift b/Sonicove/Models.swift
 diff --git a/Sonicove/NetEaseAPI.swift b/Sonicove/NetEaseAPI.swift
 --- a/Sonicove/NetEaseAPI.swift
 +++ b/Sonicove/NetEaseAPI.swift
-@@ -288,6 +288,14 @@
+@@ -21,6 +21,10 @@
+     private var personalFMCache: [Song] = []
+     private var personalFMCacheDate = Date.distantPast
+     private let personalFMCacheTTL: TimeInterval = 5 * 60
++    /// 0.0.129：NetEaseAPI 是单例，`resolveOfficialBest` 的多档并行 Task、跨平台官方探测、
++    /// 第三方/邻居预取会同时走进 request → storeCookies，并发改 storedCookies 字典（CoW 释放）
++    /// 直接 EXC_BAD_ACCESS（0.0.128 崩溃日志：swift_isUniquelyReferenced ← storeCookies(from:)）。
++    private let stateLock = NSLock()
+ 
+     init() {
+         let config = URLSessionConfiguration.default
+@@ -106,30 +110,37 @@
+     }
+ 
+     private func cookieValue(named name: String) -> String {
+-        storedCookies[name] ?? ""
++        stateLock.lock()
++        defer { stateLock.unlock() }
++        return storedCookies[name] ?? ""
+     }
+ 
+     func clearCookies() {
++        stateLock.lock()
+         storedCookies.removeAll()
++        stateLock.unlock()
+         UserDefaults.standard.removeObject(forKey: cookiesKey)
+     }
+ 
+     /// 应用内网页登录：将 WKWebView 中 music.163.com 的 Cookie 合并进登录态并持久化
+     func importWebCookies(_ cookies: [String: String]) {
+         var changed = false
++        stateLock.lock()
+         for (key, value) in cookies where !value.isEmpty {
+             if storedCookies[key] != value {
+                 storedCookies[key] = value
+                 changed = true
+             }
+         }
+-        if changed, let data = try? JSONEncoder().encode(storedCookies) {
+-            UserDefaults.standard.set(data, forKey: cookiesKey)
++        let snapshot: Data? = changed ? try? JSONEncoder().encode(storedCookies) : nil
++        stateLock.unlock()
++        if let snapshot {
++            UserDefaults.standard.set(snapshot, forKey: cookiesKey)
+         }
+     }
+ 
+     private func storeCookies(from response: HTTPURLResponse) {
+-        var changed = false
++        var incoming: [(String, String)] = []
+         for (key, value) in response.allHeaderFields {
+             guard let key = key as? String, key.lowercased() == "set-cookie",
+                   let value = value as? String, !value.isEmpty,
+@@ -137,16 +148,20 @@
+             else { continue }
+             let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": value], for: url)
+             for cookie in cookies where !cookie.value.isEmpty {
+-                if storedCookies[cookie.name] != cookie.value {
+-                    storedCookies[cookie.name] = cookie.value
+-                    changed = true
+-                }
++                incoming.append((cookie.name, cookie.value))
+             }
+         }
+-        if changed {
+-            if let data = try? JSONEncoder().encode(storedCookies) {
+-                UserDefaults.standard.set(data, forKey: cookiesKey)
+-            }
++        guard !incoming.isEmpty else { return }
++        var changed = false
++        stateLock.lock()
++        for (name, value) in incoming where storedCookies[name] != value {
++            storedCookies[name] = value
++            changed = true
++        }
++        let snapshot: Data? = changed ? try? JSONEncoder().encode(storedCookies) : nil
++        stateLock.unlock()
++        if let snapshot {
++            UserDefaults.standard.set(snapshot, forKey: cookiesKey)
+         }
+     }
+ 
+@@ -288,6 +303,14 @@
          return tracks.compactMap(Song.init(json:))
      }
  
@@ -10216,7 +10298,7 @@ diff --git a/Sonicove/NetEaseAPI.swift b/Sonicove/NetEaseAPI.swift
      func songURLs(ids: [Int], level: String = "standard") async throws -> [Int: String] {
          let idsString = "[" + ids.map(String.init).joined(separator: ",") + "]"
          let json = try await request("/api/song/enhance/player/url/v1", payload: ["ids": idsString, "level": level, "encodeType": "flac"], crypto: "eapi")
-@@ -306,6 +314,12 @@
+@@ -306,6 +329,12 @@
          let url: String?
          /// 存在 freeTrialInfo 表示仅返回试听片段（VIP 歌曲）
          let freeTrial: Bool
@@ -10229,7 +10311,7 @@ diff --git a/Sonicove/NetEaseAPI.swift b/Sonicove/NetEaseAPI.swift
      }
  
      func songURLInfo(ids: [Int], level: String = "standard") async throws -> [Int: SongURLInfo] {
-@@ -318,7 +332,10 @@
+@@ -318,7 +347,10 @@
              let rawURL = item["url"] as? String
              let url = (rawURL?.isEmpty ?? true) ? nil : rawURL
              let freeTrial = (item["freeTrialInfo"] as? [String: Any]) != nil
@@ -10241,7 +10323,7 @@ diff --git a/Sonicove/NetEaseAPI.swift b/Sonicove/NetEaseAPI.swift
          }
          return result
      }
-@@ -606,7 +623,8 @@
+@@ -606,7 +638,8 @@
      func topLists() async throws -> [TopList] {
          let json = try await request("/api/toplist/detail", payload: [:], crypto: "weapi")
          let list = json["list"] as? [[String: Any]] ?? []
@@ -10251,6 +10333,39 @@ diff --git a/Sonicove/NetEaseAPI.swift b/Sonicove/NetEaseAPI.swift
      }
  
      func dailyRecommend() async throws -> [Song] {
+@@ -788,11 +821,18 @@
+     /// 结果缓存 5 分钟，重复进入时直接使用已加载的列表。
+     func personalFM(limit: Int = 60, onBatch: (@MainActor ([Song]) -> Void)? = nil) async throws -> [Song] {
+         let target = max(limit, 1)
++        stateLock.lock()
++        let fmCached: [Song]
+         if !personalFMCache.isEmpty,
+            Date().timeIntervalSince(personalFMCacheDate) < personalFMCacheTTL {
+-            let cached = Array(personalFMCache.prefix(target))
+-            await onBatch?(cached)
+-            return cached
++            fmCached = Array(personalFMCache.prefix(target))
++        } else {
++            fmCached = []
++        }
++        stateLock.unlock()
++        if !fmCached.isEmpty {
++            await onBatch?(fmCached)
++            return fmCached
+         }
+ 
+         var songs: [Song] = []
+@@ -811,8 +851,10 @@
+             if songs.count >= target { break }
+             if batch.isEmpty { break }
+         }
++        stateLock.lock()
+         personalFMCache = songs
+         personalFMCacheDate = Date()
++        stateLock.unlock()
+         return songs
+     }
+ 
 diff --git a/Sonicove/OnboardingView.swift b/Sonicove/OnboardingView.swift
 --- a/Sonicove/OnboardingView.swift
 +++ b/Sonicove/OnboardingView.swift
