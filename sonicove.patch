@@ -1164,7 +1164,7 @@ new file mode 100644
 diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 --- a/Sonicove/CarPlaySupport.swift
 +++ b/Sonicove/CarPlaySupport.swift
-@@ -1,20 +1,277 @@
+@@ -1,20 +1,307 @@
 +import AVFoundation
  import CarPlay
  import Combine
@@ -1386,6 +1386,33 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +    sonicoveCarPlayLog("hook: clientPushedIllegalTemplateOfClass installed")
 +}
 +
++/// 0.0.141：iOS 17.0 闪退修复（崩溃日志 Sonicove-2026-12-28-125728.ips）。
++/// 连着 CarPlay 时系统会调 `-[UIWindowScene _setEnhancedWindowingEnabled:]`
++/// → 广播通知 → `-[UIKeyboardVisualModeManager windowingModeEnabled]`
++/// → `-[UIKeyboardSceneDelegate enhancedWindowingModeIsEnabled]` 对我们的 `CPTemplateApplicationScene`
++/// 发 `_enhancedWindowingEnabled`。这个方法只有 UIWindowScene 才有，而 UIKit 这里没做 respondsToSelector
++/// 检查 → `-[CPTemplateApplicationScene _enhancedWindowingEnabled]: unrecognized selector` → SIGABRT。
++/// 给 CPTemplateApplicationScene 补一个同名方法，永远返回 NO（CarPlay 模板场景本来就不是窗口场景）。
++private var sonicoveWindowingShimInstalled = false
++
++func sonicoveInstallCarPlaySceneWindowingShim() {
++    guard !sonicoveWindowingShimInstalled else { return }
++    guard let cls: AnyClass = NSClassFromString("CPTemplateApplicationScene") else {
++        sonicoveCarPlayLog("windowing shim: CPTemplateApplicationScene 还没加载，等 CarPlay 起来再补")
++        return
++    }
++    let sel = NSSelectorFromString("_enhancedWindowingEnabled")
++    if class_getInstanceMethod(cls, sel) != nil {
++        sonicoveWindowingShimInstalled = true
++        sonicoveCarPlayLog("windowing shim: 系统自带 _enhancedWindowingEnabled，跳过")
++        return
++    }
++    let block: @convention(block) (AnyObject) -> Bool = { _ in false }
++    let added = class_addMethod(cls, sel, imp_implementationWithBlock(block), "B@:")
++    sonicoveWindowingShimInstalled = added
++    sonicoveCarPlayLog("windowing shim: _enhancedWindowingEnabled added=\(added)")
++}
++
 +final class CarPlayInterfaceObserver: NSObject, CPInterfaceControllerDelegate {
 +    static let shared = CarPlayInterfaceObserver()
 +
@@ -1409,6 +1436,8 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
 +    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
 +        sonicoveCarPlayLog("delegate scene willConnectTo role=\(session.role.rawValue) state=\(scene.activationState.rawValue)")
++        // 0.0.141：赶在系统第一次发 _enhancedWindowingEnabled 之前补上方法
++        sonicoveInstallCarPlaySceneWindowingShim()
 +    }
 +
 +    func sceneDidBecomeActive(_ scene: UIScene) {
@@ -1426,6 +1455,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 +        SonicoveCarPlayCoordinator.shared.carScene = scene
 +        sonicoveCarPlayLog("gate probe: \(sonicoveCarPlayGateProbe(interfaceController))")
 +        sonicoveInstallCarPlayHooks()
++        sonicoveInstallCarPlaySceneWindowingShim()
 +        let shared = PlayerManager.shared
 +        sonicoveCarPlayLog("delegate didConnect: PlayerManager.shared ready song=\(shared.currentSong?.name ?? "-") queue=\(shared.queue.count)")
 +        SonicoveCarPlayCoordinator.shared.configure(player: shared)
@@ -1442,7 +1472,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          SonicoveCarPlayCoordinator.shared.didDisconnect()
      }
  }
-@@ -25,18 +282,192 @@
+@@ -25,18 +312,192 @@
  
      private weak var player: PlayerManager?
      private weak var interfaceController: CPInterfaceController?
@@ -1636,7 +1666,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      func configure(player: PlayerManager) {
-@@ -53,36 +484,109 @@
+@@ -53,36 +514,109 @@
                  self?.scheduleRefresh()
              }
              .store(in: &cancellables)
@@ -1763,7 +1793,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          scheduleRefresh()
      }
  
-@@ -92,9 +596,33 @@
+@@ -92,9 +626,33 @@
          contentGeneration += 1
          interfaceController = nil
          recommendTemplate = nil
@@ -1798,7 +1828,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      }
  
      private func scheduleRefresh() {
-@@ -108,53 +636,384 @@
+@@ -108,53 +666,384 @@
      }
  
      private func refreshPlayerDrivenTemplates() {
@@ -2212,7 +2242,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
  
          if let currentSong = player.currentSong {
              let currentItem = makeTrackItem(
-@@ -163,6 +1022,8 @@
+@@ -163,6 +1052,8 @@
                  startIndex: max(0, player.queue.firstIndex(of: currentSong) ?? 0)
              )
              currentItem.handler = { [weak self] _, completion in
@@ -2221,7 +2251,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
                  self?.showNowPlaying()
                  completion()
              }
-@@ -175,7 +1036,7 @@
+@@ -175,7 +1066,7 @@
          )
          queueItem.setImage(UIImage(systemName: "list.bullet"))
          queueItem.handler = { [weak self] _, completion in
@@ -2230,7 +2260,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              completion()
          }
  
-@@ -190,83 +1051,99 @@
+@@ -190,83 +1081,99 @@
          }
  
          sections.append(CPListSection(items: [queueItem, historyItem], header: "播放", sectionIndexTitle: nil))
@@ -2387,7 +2417,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          start.setImage(UIImage(systemName: "play.fill"))
          start.handler = { [weak self] _, completion in
              self?.player?.play(songs: songs, startAt: 0)
-@@ -279,40 +1156,140 @@
+@@ -279,40 +1186,140 @@
          }
          roamingTemplate.updateSections([
              CPListSection(items: [start], header: "漫游播放", sectionIndexTitle: nil),
@@ -2553,7 +2583,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
              : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
          let item = CPListItem(text: playlist.name, detailText: detail)
          item.accessoryType = .disclosureIndicator
-@@ -324,8 +1301,14 @@
+@@ -324,8 +1331,14 @@
          return item
      }
  
@@ -2570,7 +2600,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
          item.accessoryType = .none
          setArtwork(for: item, url: CustomSongCoverStore.shared.url(for: song) ?? song.coverURL)
          item.handler = { [weak self] _, completion in
-@@ -348,6 +1331,56 @@
+@@ -348,6 +1361,56 @@
          interfaceController.pushTemplate(template, animated: true, completion: nil)
      }
  
@@ -2627,7 +2657,7 @@ diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
      private func pushPlaylistDetail(_ playlist: Playlist) {
          guard let interfaceController else { return }
          let template = CPListTemplate(title: playlist.name, sections: [])
-@@ -356,85 +1389,1254 @@
+@@ -356,85 +1419,1254 @@
  
          Task { [weak self, weak template] in
              do {
@@ -17029,7 +17059,20 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
 --- a/Sonicove/PlayerView.swift
 +++ b/Sonicove/PlayerView.swift
-@@ -1022,6 +1022,9 @@
+@@ -167,6 +167,12 @@
+     private func isIPadLandscape(in size: CGSize) -> Bool {
+         UIDevice.current.userInterfaceIdiom == .pad && size.width > size.height
+     }
++
++    /// 0.0.141：宽屏（iPad 竖屏 / iPadOS 26 的窗口模式）下经典封面要单独适配：
++    /// 歌词字号放大、底部控制区收窄居中，否则进度条铺满整屏、左右按钮贴到屏幕边上。
++    private var classicWideLayout: Bool {
++        playerViewportSize.width >= 700 || UIDevice.current.userInterfaceIdiom == .pad
++    }
+     private let rateOptions: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+ 
+     /// 封面主色联动调色板：背景渐变 / 进度条 / 播放暂停键 / 功能按钮 / 歌词高亮等全部跟随封面主色。
+@@ -1022,6 +1028,9 @@
              Button("取消", role: .cancel) {}
          }
          .confirmationDialog("更多操作", isPresented: $showNativeMoreActions, titleVisibility: .visible) {
@@ -17039,7 +17082,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
              Button("定时关闭") {
                  showSleepTimer = true
              }
-@@ -1161,6 +1164,9 @@
+@@ -1161,6 +1170,9 @@
          }
      }
  
@@ -17049,7 +17092,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
      @ViewBuilder
      private func iPadLandscapeLyricsColumn(geo: GeometryProxy) -> some View {
          Group {
-@@ -1170,7 +1176,9 @@
+@@ -1170,7 +1182,9 @@
                      lyrics: lyrics,
                      primary: landscapeApplePrimaryColor,
                      secondary: landscapeAppleSecondaryColor,
@@ -17060,7 +17103,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                  ) { line in
                      SonicoveHaptics.tap()
                      seekToLyric(line)
-@@ -1184,11 +1192,11 @@
+@@ -1184,11 +1198,11 @@
                      secondary: lyricDimColor,
                      gradientStart: lyricGradStart,
                      gradientEnd: lyricGradEnd,
@@ -17074,7 +17117,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      offsetX: CGFloat(lyricOffsetX),
                      anchor: lyricAnchor,
                      glowColorOverride: lyricGlowColor,
-@@ -1196,7 +1204,8 @@
+@@ -1196,7 +1210,8 @@
                      blurAmount: CGFloat(lyricBlurAmount),
                      tilt: CGFloat(lyricTilt),
                      tiltY: CGFloat(lyricTiltY),
@@ -17084,7 +17127,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                  ) { line in
                      SonicoveHaptics.tap()
                      seekToLyric(line)
-@@ -1218,7 +1227,7 @@
+@@ -1218,7 +1233,7 @@
              } else {
                  ScrollViewReader { proxy in
                      ScrollView(showsIndicators: false) {
@@ -17093,7 +17136,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                              Color.clear.frame(height: max(vinylLyricsLineSlotHeight * CGFloat(VinylLayoutDefaults.lyricTopRows), vinylLyricsViewportHeight * 0.18))
                              ForEach(lyrics.indices, id: \.self) { index in
                                  vinylLyricLine(lyrics[index], index: index, isFocused: vinylCurrentVisualIndex == index, proxy: proxy)
-@@ -1350,6 +1359,7 @@
+@@ -1350,6 +1365,7 @@
                          player.clearQueue()
                      }
                      Divider()
@@ -17101,7 +17144,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      Button("定时关闭") { showSleepTimer = true }
                      Button("添加到本地歌单") { showAddToLocalPlaylist = true }
                      Button("播放器设置") { openPlayerSettings() }
-@@ -1446,6 +1456,7 @@
+@@ -1446,6 +1462,7 @@
                  }
  
                  Menu {
@@ -17109,7 +17152,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      Button("定时关闭") { showSleepTimer = true }
                      Button("添加到本地歌单") { showAddToLocalPlaylist = true }
                      customCoverActions
-@@ -1799,7 +1810,7 @@
+@@ -1799,7 +1816,7 @@
                      .font(SonicoveFont.appFont(12, .semibold))
                      .foregroundStyle(palette.secondary)
                      .lineLimit(1)
@@ -17118,7 +17161,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      .font(SonicoveFont.appFont(10))
                      .foregroundStyle(palette.secondary.opacity(0.85))
                      .lineLimit(1)
-@@ -1827,6 +1838,7 @@
+@@ -1827,6 +1844,7 @@
                  .modifier(Layoutable(part: .topFavorite, enabled: false, data: $layoutData))
  
                  Menu {
@@ -17126,7 +17169,16 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      Button("定时关闭") { showSleepTimer = true }
                      Button("添加到本地歌单") { showAddToLocalPlaylist = true }
                      Button("播放器设置") { openPlayerSettings() }
-@@ -1879,6 +1891,9 @@
+@@ -1846,6 +1864,8 @@
+         .padding(.horizontal, 20)
+         .padding(.top, 2)
+         .padding(.bottom, 1)
++        .frame(maxWidth: classicWideLayout ? 780 : .infinity)
++        .frame(maxWidth: .infinity)
+     }
+ 
+     private var playerMoreActionsPanel: some View {
+@@ -1879,6 +1899,9 @@
  
              Divider().overlay(Color.white.opacity(0.12))
  
@@ -17136,7 +17188,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
              moreActionRow("定时关闭", systemName: player.sleepTimerRemaining > 0 ? "moon.zzz.fill" : "moon.zzz") {
                  showMoreActions = false
                  showSleepTimer = true
-@@ -1918,6 +1933,17 @@
+@@ -1918,6 +1941,17 @@
          withAnimation(.spring(response: 0.22, dampingFraction: 0.9)) {
              showMoreActions = true
          }
@@ -17154,7 +17206,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
      }
  
      private func moreActionRow(_ title: String, systemName: String, action: @escaping () -> Void) -> some View {
-@@ -1987,7 +2013,21 @@
+@@ -1987,7 +2021,21 @@
  
      /// 封面尺寸：固定算法，与布局时序无关
      private func coverSize(in geo: GeometryProxy) -> CGFloat {
@@ -17177,7 +17229,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
      }
  
      /// 专辑模式：封面居中 + 歌名/歌手 + 轻点提示（VStack 自动居中）
-@@ -2100,6 +2140,7 @@
+@@ -2100,6 +2148,7 @@
              .buttonStyle(.plain)
  
              Menu {
@@ -17185,7 +17237,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                  Button("定时关闭") { showSleepTimer = true }
                  Button("添加到本地歌单") { showAddToLocalPlaylist = true }
                  customCoverActions
-@@ -2272,6 +2313,7 @@
+@@ -2272,6 +2321,7 @@
              .buttonStyle(.plain)
  
              Menu {
@@ -17193,7 +17245,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                  Button("定时关闭") { showSleepTimer = true }
                  Button("添加到本地歌单") { showAddToLocalPlaylist = true }
                  customCoverActions
-@@ -2313,15 +2355,17 @@
+@@ -2313,15 +2363,17 @@
          let isSelected = vinylSelectedLyricIndex == index || (vinylIsDraggingLyrics && isFocused)
          let visualFocus = isFocused || isSelected
          let isActive = vinylCurrentLyricIndex == index
@@ -17220,7 +17272,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      Text(sonicoveTimeString(line.time))
                          .font(SonicoveFont.appFont(11, .semibold, .monospaced))
                          .foregroundStyle(albumArtistForeground.opacity(0.82))
-@@ -2340,15 +2384,15 @@
+@@ -2340,15 +2392,15 @@
              }
              if visualFocus, let translation = line.translation, !translation.isEmpty {
                  Text(translation)
@@ -17240,7 +17292,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          .blur(radius: visualFocus ? 0 : 0.7)
          .onTapGesture {
              scheduleVinylLyricSelection(index)
-@@ -2874,21 +2918,26 @@
+@@ -2874,21 +2926,26 @@
      /// 封面下歌词阅览：最多 5 行，跟随当前播放行自动滚动预览
      private var lyricPreviewBox: some View {
          let rows = lyricPreviewRows
@@ -17272,7 +17324,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                              .foregroundStyle(item.isCurrent ? albumPreviewForeground : albumPreviewDimForeground)
                              .lineLimit(1)
                              .minimumScaleFactor(0.7)
-@@ -2898,7 +2947,7 @@
+@@ -2898,7 +2955,7 @@
                  }
              }
          }
@@ -17281,7 +17333,25 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          .padding(.horizontal, 40)
          .contentShape(Rectangle())
          .onTapGesture { toggleLyrics() }
-@@ -4411,6 +4460,11 @@
+@@ -3014,7 +3071,7 @@
+                         secondary: lyricDimColor,
+                         gradientStart: lyricGradStart,
+                         gradientEnd: lyricGradEnd,
+-                        baseFontSize: CGFloat(lyricFontSize) * CGFloat(lyricScale),
++                        baseFontSize: CGFloat(lyricFontSize) * CGFloat(lyricScale) * (classicWideLayout ? 1.55 : 1),
+                         lineSpacing: CGFloat(lyricLineSpacing),
+                         glowRadius: lyricGlowRadius,
+                         showTranslation: lyricTranslation,
+@@ -3185,7 +3242,7 @@
+         .padding(.horizontal, playerButtonStyle == .appleMusic ? 24 : 32)
+         .padding(.top, 10)
+         .padding(.bottom, max(12, bottomInset + 4))
+-        .frame(maxWidth: UIDevice.current.userInterfaceIdiom == .pad ? 720 : .infinity)
++        .frame(maxWidth: classicWideLayout ? 640 : .infinity)
+         .frame(maxWidth: .infinity)
+     }
+ 
+@@ -4411,6 +4468,11 @@
                      return vinylLayoutData[layoutPart.rawValue]
                          ?? VinylPlayerLayoutStore.defaultEntry(for: layoutPart)
                  case .classic:
@@ -17293,7 +17363,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      return layoutData[layoutPart.rawValue]
                          ?? PlayerLayoutStore.defaultEntry(for: layoutPart)
                  }
-@@ -4428,6 +4482,12 @@
+@@ -4428,6 +4490,12 @@
                  case .vinyl, .record:
                      vinylLayoutData[layoutPart.rawValue] = value
                  case .classic:
@@ -17306,7 +17376,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      layoutData[layoutPart.rawValue] = value
                  }
              }
-@@ -4437,12 +4497,14 @@
+@@ -4437,12 +4505,14 @@
      private var unifiedLayoutXRange: ClosedRange<CGFloat> {
          if layoutEditorUsesIPadLandscape && UIDevice.current.userInterfaceIdiom == .pad { return -300...300 }
          if layoutEditorStyle == .appleMusic { return -240...240 }
@@ -17321,7 +17391,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          return layoutYRange
      }
  
-@@ -5173,8 +5235,16 @@
+@@ -5173,8 +5243,16 @@
              cacheKey = "qq:\(song.qqMid ?? song.identityKey)"
          } else if song.source == .kuwo || song.source == .migu {
              cacheKey = "\(song.source.rawValue):\(song.id)"
@@ -17338,7 +17408,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          }
          if let cached = LyricsCache.shared.value(for: cacheKey) {
              apply(LyricParser.parse(
-@@ -5202,6 +5272,12 @@
+@@ -5202,6 +5280,12 @@
              if let lrc = try? await AdditionalCatalogSearchAPI.lyric(for: song), !lrc.isEmpty {
                  apply(LyricParser.parse(lrc))
                  LyricsCache.shared.save(lyric: lrc, translation: nil, for: cacheKey)
@@ -17351,7 +17421,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
              }
          } else {
              if let (lrc, tlyric, yrc) = try? await NetEaseAPI.shared.lyricWithTranslation(id: song.id) {
-@@ -5608,6 +5684,8 @@
+@@ -5608,6 +5692,8 @@
      var tiltY: CGFloat = 0
      /// 歌词进度偏移（秒）：正数提前、负数延后
      var lyricOffset: CGFloat = 0
@@ -17360,7 +17430,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
      let onTapLine: (LyricLine) -> Void
  
      /// 长按歌词进入多选复制模式（可多选 / 全选复制）
-@@ -5842,10 +5920,11 @@
+@@ -5842,10 +5928,11 @@
                      radius: isCurrent ? glowRadius : 0
                  )
                  .blur(radius: blurRadius)
@@ -17375,7 +17445,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
              if let translationText, !translationText.isEmpty {
                  Text(translationText)
                      .font(SonicoveFont.appFont(size * 0.68, .regular))
-@@ -6676,12 +6755,19 @@
+@@ -6676,12 +6763,19 @@
      private var layoutCard: some View {
          settingCard("自定义布局") {
              Button {
@@ -21825,12 +21895,14 @@ diff --git a/Sonicove/SonicoveApp.swift b/Sonicove/SonicoveApp.swift
      @StateObject private var theme = ThemeStore.shared
      @StateObject private var favorites = FavoritesStore.shared
      /// 免责声明确认状态：未确认前主界面在模糊层下方可见，确认后移除门禁
-@@ -14,6 +14,8 @@
+@@ -14,6 +14,10 @@
      @State private var showEasterEgg = false
  
      init() {
 +        sonicoveInstallCrashLogger()
 +        sonicoveCarPlayLog("SonicoveApp.init")
++        // 0.0.141：CarPlay 模板场景在 iOS 17 上会被 UIKit 问 _enhancedWindowingEnabled（缺方法会闪退）
++        sonicoveInstallCarPlaySceneWindowingShim()
          // 主页暂停只应在设置页打开期间生效，避免异常退出后把暂停状态永久写入本地。
          UserDefaults.standard.set(false, forKey: "sonicove.pauseHomeRendering")
          // 新安装默认开启高刷新率；老用户保留自己手动关闭的选择。
@@ -23247,8 +23319,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.140"
-+        CURRENT_PROJECT_VERSION: "140"
++        MARKETING_VERSION: "0.0.141"
++        CURRENT_PROJECT_VERSION: "141"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
