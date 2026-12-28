@@ -10224,7 +10224,7 @@ diff --git a/Sonicove/MusicVideoPlayerView.swift b/Sonicove/MusicVideoPlayerView
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/MusicVideoPlayerView.swift
-@@ -0,0 +1,1169 @@
+@@ -0,0 +1,1294 @@
 +import SwiftUI
 +import UIKit
 +import AVFoundation
@@ -10291,6 +10291,12 @@ new file mode 100644
 +
 +// MARK: - MV 播放控制器（AVPlayer + 与歌曲同步）
 +
++/// 只给进度条/时间标签用：单独一个 ObservableObject，
++/// 避免 0.5 秒一次的进度刷新让整个 MV 播放页（含视频图层）重算一遍。
++final class MusicVideoClock: ObservableObject {
++    @Published var currentTime: Double = 0
++}
++
 +final class MusicVideoPlaybackController: NSObject, ObservableObject {
 +    enum AudioMode: String {
 +        case mvOriginal = "mv"
@@ -10318,7 +10324,7 @@ new file mode 100644
 +    @Published private(set) var isLoading = true
 +    @Published private(set) var isBuffering = false
 +    @Published private(set) var isPlaying = false
-+    @Published private(set) var currentTime: Double = 0
++    private(set) var currentTime: Double = 0
 +    @Published private(set) var duration: Double = 0
 +    @Published private(set) var statusMessage: String?
 +    @Published private(set) var audioMode: AudioMode
@@ -10336,6 +10342,8 @@ new file mode 100644
 +    private var autoFailoverCount = 0
 +    private var didStop = false
 +    private var seekInFlight = false
++    private var bufferingWork: DispatchWorkItem?
++    let clock = MusicVideoClock()
 +
 +    init(song: Song) {
 +        self.song = song
@@ -10419,13 +10427,15 @@ new file mode 100644
 +    // MARK: 观察者
 +
 +    private func attachObservers() {
-+        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
++        // 0.5s 一次就够（时间标签只显示到秒），少一次 SwiftUI 重算就少一次掉帧
++        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
 +        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
 +            guard let self, !self.didStop else { return }
 +            let seconds = time.seconds
 +            if seconds.isFinite {
 +                let value = max(0, seconds)
-+                if abs(value - self.currentTime) > 0.05 { self.currentTime = value }
++                self.currentTime = value
++                if abs(value - self.clock.currentTime) > 0.1 { self.clock.currentTime = value }
 +            }
 +            if let itemDuration = self.player.currentItem?.duration.seconds, itemDuration.isFinite, itemDuration > 1 {
 +                if abs(itemDuration - self.duration) > 0.3 { self.duration = itemDuration }
@@ -10436,7 +10446,23 @@ new file mode 100644
 +            DispatchQueue.main.async {
 +                guard let self, !self.didStop else { return }
 +                self.isPlaying = (status == .playing)
-+                self.isBuffering = (status == .waitingToPlayAtSpecifiedRate)
++                if status == .waitingToPlayAtSpecifiedRate {
++                    // 卡一小下就闪转圈会更难看：持续 0.8s 才认定在缓冲
++                    guard self.bufferingWork == nil, !self.isBuffering else { return }
++                    let work = DispatchWorkItem { [weak self] in
++                        guard let self, !self.didStop else { return }
++                        self.bufferingWork = nil
++                        if self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
++                            self.isBuffering = true
++                        }
++                    }
++                    self.bufferingWork = work
++                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
++                } else {
++                    self.bufferingWork?.cancel()
++                    self.bufferingWork = nil
++                    if self.isBuffering { self.isBuffering = false }
++                }
 +            }
 +        }
 +        endObserver = NotificationCenter.default.addObserver(
@@ -10483,15 +10509,36 @@ new file mode 100644
 +            mvDuration: stream.duration > 2 ? stream.duration : (duration > 2 ? duration : nil)
 +        )
 +        let current = player.currentTime().seconds
-+        if current.isFinite, abs(current - target) > 0.45, !seekInFlight {
-+            seekInFlight = true
-+            player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-+                DispatchQueue.main.async { self?.seekInFlight = false }
-+            }
-+        }
 +        if pm.isPlaying {
-+            if player.timeControlStatus == .paused { player.play() }
++            if player.timeControlStatus == .paused {
++                player.rate = 1
++                player.play()
++            } else if current.isFinite {
++                let drift = target - current
++                if abs(drift) > 1.5 {
++                    // 偏差太大才跳一次，并且给 0.15s 容差：
++                    // 零容差 seek 要重解关键帧，每 0.4s 跳一次会明显卡顿
++                    player.rate = 1
++                    if !seekInFlight {
++                        seekInFlight = true
++                        player.seek(
++                            to: CMTime(seconds: target, preferredTimescale: 600),
++                            toleranceBefore: CMTime(seconds: 0.15, preferredTimescale: 600),
++                            toleranceAfter: CMTime(seconds: 0.15, preferredTimescale: 600)
++                        ) { [weak self] _ in
++                            DispatchQueue.main.async { self?.seekInFlight = false }
++                        }
++                    }
++                } else if abs(drift) > 0.18, player.timeControlStatus == .playing {
++                    // 小偏差用 ±4% 轻微变速追平（MV 此时是静音）：画面连续不断流
++                    let desired = 1 + max(-0.04, min(0.04, drift * 0.035))
++                    if abs(player.rate - desired) > 0.003 { player.rate = desired }
++                } else if abs(drift) <= 0.05, abs(player.rate - 1) > 0.0005 {
++                    player.rate = 1
++                }
++            }
 +        } else if player.timeControlStatus != .paused {
++            player.rate = 1
 +            player.pause()
 +        }
 +    }
@@ -10505,7 +10552,11 @@ new file mode 100644
 +            mvDuration: stream.duration > 2 ? stream.duration : nil
 +        )
 +        seekInFlight = true
-+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
++        player.seek(
++            to: CMTime(seconds: target, preferredTimescale: 600),
++            toleranceBefore: CMTime(seconds: 0.15, preferredTimescale: 600),
++            toleranceAfter: CMTime(seconds: 0.15, preferredTimescale: 600)
++        ) { [weak self] _ in
 +            DispatchQueue.main.async { self?.seekInFlight = false }
 +        }
 +        if audioMode == .followSong {
@@ -10556,11 +10607,16 @@ new file mode 100644
 +    }
 +
 +    private func makeItem(for variant: MusicVideoVariant) -> AVPlayerItem {
++        let item: AVPlayerItem
 +        if variant.headers.isEmpty {
-+            return AVPlayerItem(url: variant.url)
++            item = AVPlayerItem(url: variant.url)
++        } else {
++            let asset = AVURLAsset(url: variant.url, options: ["AVURLAssetHTTPHeaderFieldsKey": variant.headers])
++            item = AVPlayerItem(asset: asset)
 +        }
-+        let asset = AVURLAsset(url: variant.url, options: ["AVURLAssetHTTPHeaderFieldsKey": variant.headers])
-+        return AVPlayerItem(asset: asset)
++        // 先预缓冲 4 秒再播，网络抖动时也不掉帧（画质不变）
++        item.preferredForwardBufferDuration = 4
++        return item
 +    }
 +
 +    private func observeItem(_ item: AVPlayerItem) {
@@ -10588,6 +10644,7 @@ new file mode 100644
 +        self.isLoading = false
 +        self.statusMessage = nil
 +        self.currentTime = 0
++        self.clock.currentTime = 0
 +        self.duration = stream.duration > 2 ? stream.duration : 0
 +
 +        let item = makeItem(for: variant)
@@ -10596,7 +10653,11 @@ new file mode 100644
 +        player.isMuted = (audioMode == .followSong)
 +
 +        let start = startTime(for: stream)
-+        player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
++        player.seek(
++            to: CMTime(seconds: start, preferredTimescale: 600),
++            toleranceBefore: CMTime(seconds: 0.2, preferredTimescale: 600),
++            toleranceAfter: CMTime(seconds: 0.2, preferredTimescale: 600)
++        ) { [weak self] _ in
 +            DispatchQueue.main.async { self?.beginPlaybackAfterSeek() }
 +        }
 +        SonicoveLogger.shared.log(
@@ -10679,10 +10740,25 @@ new file mode 100644
 +        player.replaceCurrentItem(with: nil)
 +        duration = 0
 +        currentTime = 0
++        clock.currentTime = 0
 +        beginLoading(for: newSong)
 +    }
 +
 +    // MARK: 用户操作
++
++    /// MV 里直接切上一首 / 下一首：切歌后自动加载新歌的 MV
++    func playAdjacentSong(next: Bool) {
++        let pm = PlayerManager.shared
++        if next { pm.next() } else { pm.previous() }
++        if audioMode == .mvOriginal, pm.isPlaying {
++            // 原声模式下 MV 自己出声，歌曲先按住，别让新歌响一下
++            songPausedByMV = true
++            pm.togglePlayPause()
++        }
++        if let current = pm.currentSong, current.identityKey != song.identityKey {
++            switchToSong(current)
++        }
++    }
 +
 +    func togglePlayPause() {
 +        if audioMode == .followSong {
@@ -10821,8 +10897,6 @@ new file mode 100644
 +    @State private var showQuality = false
 +    @State private var showOffset = false
 +    @State private var rotated = false
-+    @State private var scrubbing = false
-+    @State private var scrubValue: Double = 0
 +    @State private var hideTask: DispatchWorkItem?
 +
 +    init(song: Song, onClose: @escaping () -> Void) {
@@ -10851,12 +10925,14 @@ new file mode 100644
 +        .preferredColorScheme(.dark)
 +        .statusBar(hidden: true)
 +        .onAppear {
++            HighRefreshKeeper.shared.suspendTemporarily()
 +            controller.start()
 +            scheduleHide()
 +        }
 +        .onDisappear {
 +            cancelHide()
 +            controller.stop()
++            HighRefreshKeeper.shared.resumeAfterTemporaryPause()
 +        }
 +        .sheet(isPresented: $showVersions) {
 +            MusicVideoVersionList(
@@ -10920,7 +10996,7 @@ new file mode 100644
 +            topBar
 +            Spacer(minLength: 0)
 +            if !controller.isLoading && controller.statusMessage == nil {
-+                centerPlayButton
++                transportRow
 +                Spacer(minLength: 0)
 +                bottomBar
 +            } else {
@@ -11002,6 +11078,36 @@ new file mode 100644
 +        }
 +    }
 +
++    private var transportRow: some View {
++        HStack(spacing: 26) {
++            transportSideButton(icon: "backward.end.fill", label: "上一首") {
++                controller.playAdjacentSong(next: false)
++                scheduleHide()
++            }
++            centerPlayButton
++            transportSideButton(icon: "forward.end.fill", label: "下一首") {
++                controller.playAdjacentSong(next: true)
++                scheduleHide()
++            }
++        }
++    }
++
++    private func transportSideButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
++        Button {
++            SonicoveHaptics.tap()
++            action()
++        } label: {
++            Image(systemName: icon)
++                .font(.system(size: 21, weight: .bold))
++                .foregroundStyle(.white)
++                .frame(width: 56, height: 56)
++                .background(Circle().fill(Color.black.opacity(0.38)))
++                .contentShape(Circle())
++        }
++        .buttonStyle(.plain)
++        .accessibilityLabel(Text(label))
++    }
++
 +    private var centerPlayButton: some View {
 +        Button {
 +            SonicoveHaptics.tap()
@@ -11019,7 +11125,15 @@ new file mode 100644
 +
 +    private var bottomBar: some View {
 +        VStack(spacing: 12) {
-+            scrubber
++            MusicVideoScrubber(
++                clock: controller.clock,
++                duration: controller.duration,
++                onEditBegan: { cancelHide() },
++                onEditEnded: { value in
++                    controller.seek(to: value)
++                    scheduleHide()
++                }
++            )
 +            HStack(spacing: 8) {
 +                pillButton(
 +                    icon: controller.audioMode == .mvOriginal ? "music.note" : "music.note.list",
@@ -11041,41 +11155,6 @@ new file mode 100644
 +                    showOffset = true
 +                }
 +            }
-+        }
-+    }
-+
-+    private var scrubber: some View {
-+        VStack(spacing: 2) {
-+            Slider(
-+                value: Binding(
-+                    get: {
-+                        let upper = max(controller.duration, 1)
-+                        let value = scrubbing ? scrubValue : controller.currentTime
-+                        return min(max(value, 0), upper)
-+                    },
-+                    set: { newValue in scrubValue = newValue }
-+                ),
-+                in: 0...max(controller.duration, 1),
-+                onEditingChanged: { editing in
-+                    if editing {
-+                        scrubbing = true
-+                        scrubValue = controller.currentTime
-+                        cancelHide()
-+                    } else {
-+                        scrubbing = false
-+                        controller.seek(to: scrubValue)
-+                        scheduleHide()
-+                    }
-+                }
-+            )
-+            .accentColor(.white)
-+            HStack {
-+                Text(Self.timeText(scrubbing ? scrubValue : controller.currentTime))
-+                Spacer(minLength: 0)
-+                Text("-" + Self.timeText(max(0, controller.duration - (scrubbing ? scrubValue : controller.currentTime))))
-+            }
-+            .font(.system(size: 11, weight: .medium, design: .monospaced))
-+            .foregroundStyle(.white.opacity(0.72))
 +        }
 +    }
 +
@@ -11192,7 +11271,7 @@ new file mode 100644
 +        return options
 +    }
 +
-+    private static func timeText(_ seconds: Double) -> String {
++    static func timeText(_ seconds: Double) -> String {
 +        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
 +        let total = Int(seconds.rounded())
 +        return String(format: "%d:%02d", total / 60, total % 60)
@@ -11203,7 +11282,7 @@ new file mode 100644
 +    private func scheduleHide() {
 +        hideTask?.cancel()
 +        let work = DispatchWorkItem {
-+            guard !showVersions, !showQuality, !showOffset, !scrubbing, !controller.isLoading else { return }
++            guard !showVersions, !showQuality, !showOffset, !controller.isLoading else { return }
 +            if showControls {
 +                withAnimation(.easeInOut(duration: 0.22)) { showControls = false }
 +            }
@@ -11244,6 +11323,52 @@ new file mode 100644
 +}
 +
 +// MARK: - 视频图层（AVPlayerLayer）
++
++/// 进度条单独成 View：只有它订阅 0.5s 一次的播放进度，
++/// 整个播放页（含视频图层）不必跟着重算。
++private struct MusicVideoScrubber: View {
++    @ObservedObject var clock: MusicVideoClock
++    let duration: Double
++    let onEditBegan: () -> Void
++    let onEditEnded: (Double) -> Void
++
++    @State private var scrubbing = false
++    @State private var scrubValue: Double = 0
++
++    var body: some View {
++        VStack(spacing: 2) {
++            Slider(
++                value: Binding(
++                    get: {
++                        let upper = max(duration, 1)
++                        let value = scrubbing ? scrubValue : clock.currentTime
++                        return min(max(value, 0), upper)
++                    },
++                    set: { newValue in scrubValue = newValue }
++                ),
++                in: 0...max(duration, 1),
++                onEditingChanged: { editing in
++                    if editing {
++                        scrubbing = true
++                        scrubValue = clock.currentTime
++                        onEditBegan()
++                    } else {
++                        scrubbing = false
++                        onEditEnded(scrubValue)
++                    }
++                }
++            )
++            .accentColor(.white)
++            HStack {
++                Text(MusicVideoPlayerScreen.timeText(scrubbing ? scrubValue : clock.currentTime))
++                Spacer(minLength: 0)
++                Text("-" + MusicVideoPlayerScreen.timeText(max(0, duration - (scrubbing ? scrubValue : clock.currentTime))))
++            }
++            .font(.system(size: 11, weight: .medium, design: .monospaced))
++            .foregroundStyle(.white.opacity(0.72))
++        }
++    }
++}
 +
 +struct MusicVideoLayerView: UIViewRepresentable {
 +    let player: AVPlayer
@@ -11398,7 +11523,7 @@ diff --git a/Sonicove/MusicVideoService.swift b/Sonicove/MusicVideoService.swift
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/MusicVideoService.swift
-@@ -0,0 +1,909 @@
+@@ -0,0 +1,947 @@
 +import Foundation
 +import UIKit
 +
@@ -11476,11 +11601,13 @@ new file mode 100644
 +    static let coverSpamTerms: [String] = [
 +        "翻唱", "cover", "钢琴版", "吉他弹唱", "伴奏", "消音", "混剪", "舞蹈翻跳",
 +        "手势舞", "reaction", "教学", "教程", "扒谱", "唢呐版", "二胡版", "卡点",
-+        "预告", "teaser", "花絮", "making", "广场舞", "演唱会"
++        "预告", "teaser", "花絮", "making", "广场舞", "演唱会",
++        "饭制", "饭拍", "ktv", "粉丝版", "网友", "剪辑版", "串烧", "dj版", "改编版"
 +    ]
 +
 +    static let liveStageTerms: [String] = [
-+        "live", "现场", "演唱会", "音乐节", "跨年", "晚会", "巡演", "不插电", "acoustic"
++        "live", "现场", "演唱会", "音乐节", "跨年", "晚会", "巡演", "不插电", "acoustic",
++        "盛典", "歌友会", "签唱", "颁奖", "典礼", "商演", "路演", "春晚", "校园行"
 +    ]
 +
 +    static let storyCutTerms: [String] = ["剧情版", "微电影", "故事版"]
@@ -11688,20 +11815,30 @@ new file mode 100644
 +        if songIsLive != candIsLive { timeline -= 36 }
 +        if candIsStory { timeline -= 20 }
 +
++        // 候选标题比目标多出来的文字（同歌手的另一首歌 / 活动名 / 影视剧名）越多扣得越多
++        let bloatPenalty = extraTitlePenalty(
++            hitTitle: hit.title,
++            candSegments: candSegs,
++            targetSegments: targetSegs,
++            artistSet: artistTokenSet
++        )
++
 +        if hit.isOfficialDirect {
-+            var direct = 128 + timeline
++            // 网易云的歌曲搜索里，同歌手的其他歌也带 mvid，
++            // 标题对不上就绝对不能算（否则会播成同歌手的另一首歌）
++            guard titleExact || titleContains else { return nil }
++            var direct = 128 + timeline - bloatPenalty
 +            if titleExact { direct += 20 }
 +            if artistMatched { direct += 15 }
 +            if let songPlatform, songPlatform == hit.platform { direct += 8 }
-+            if !titleExact && !titleContains && !artistMatched { return nil }
-+            return max(direct, 80)
++            return direct >= 100 ? direct : nil
 +        }
 +
 +        guard titleExact || titleContains else { return nil }
 +        if !targetArtists.isEmpty && !artistMatched { return nil }
 +
-+        var total = timeline
-+        total += titleExact ? 65 : 38
++        var total = timeline - bloatPenalty
++        total += titleExact ? 65 : 30
 +        if artistMatched {
 +            total += 45
 +        } else if targetArtists.isEmpty && titleExact && targetBase.count >= 3 {
@@ -11710,6 +11847,32 @@ new file mode 100644
 +        if lowerCand.contains("official") || lowerCand.contains("官方") { total += 10 }
 +        if let songPlatform, songPlatform == hit.platform { total += 8 }
 +        return total >= 80 ? total : nil
++    }
++
++    /// 候选标题里比目标多出来的文字（去掉命中的标题段与歌手名后剩下的字）越多扣得越多。
++    /// 例：目标「晴天」 vs 候选「晴天 (美特斯邦威北京签约盛典)」→ 多出 12 个字，扣满 34 分。
++    static func extraTitlePenalty(
++        hitTitle: String,
++        candSegments: [String],
++        targetSegments: [String],
++        artistSet: Set<String>
++    ) -> Int {
++        let compact = normalizeAlnumCJK(hitTitle)
++        guard !compact.isEmpty else { return 0 }
++        var best = ""
++        for seg in candSegments where !seg.isEmpty && compact.contains(seg) && seg.count > best.count {
++            best = seg
++        }
++        for seg in targetSegments where !seg.isEmpty && compact.contains(seg) && seg.count > best.count {
++            best = seg
++        }
++        var leftover = compact
++        if !best.isEmpty { leftover = leftover.replacingOccurrences(of: best, with: "") }
++        for token in artistSet where !token.isEmpty && token.count >= 2 {
++            leftover = leftover.replacingOccurrences(of: token, with: "")
++        }
++        guard leftover.count >= 2 else { return 0 }
++        return min(34, 8 * leftover.count)
 +    }
 +
 +    static func rankCandidates(
@@ -16401,7 +16564,30 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
      }
  
      private func moreActionRow(_ title: String, systemName: String, action: @escaping () -> Void) -> some View {
-@@ -2100,6 +2126,7 @@
+@@ -1987,7 +2013,21 @@
+ 
+     /// 封面尺寸：固定算法，与布局时序无关
+     private func coverSize(in geo: GeometryProxy) -> CGFloat {
+-        min(280, min(geo.size.width * 0.60, geo.size.height * 0.44))
++        let isPad = UIDevice.current.userInterfaceIdiom == .pad
++        let widthBudget = geo.size.width * (isPad ? 0.52 : 0.60)
++        // 经典面板里除封面外还要放：顶栏 + 歌名/歌手 + 5 行预览歌词 + 底部控制面板 + 安全区。
++        // 封面外面还有一圈 1.10 倍的玻璃托盘，所以高度预算要再除 1.10，
++        // 否则 iPad 上整块内容会顶出屏幕被上下裁掉。
++        let previewHeight: CGFloat = isPad ? (5 * 19 * 1.32 + 16) : (5 * 16 * 1.32 + 16)
++        let fixed: CGFloat = 44
++            + (isPad ? 96 : 88)
++            + previewHeight
++            + deckInset
++            + geo.safeAreaInsets.top
++            + geo.safeAreaInsets.bottom
++            + 24
++        let heightBudget = max(120, (geo.size.height - fixed) / 1.10)
++        return min(isPad ? 300 : 280, min(widthBudget, heightBudget))
+     }
+ 
+     /// 专辑模式：封面居中 + 歌名/歌手 + 轻点提示（VStack 自动居中）
+@@ -2100,6 +2140,7 @@
              .buttonStyle(.plain)
  
              Menu {
@@ -16409,7 +16595,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                  Button("定时关闭") { showSleepTimer = true }
                  Button("添加到本地歌单") { showAddToLocalPlaylist = true }
                  customCoverActions
-@@ -2272,6 +2299,7 @@
+@@ -2272,6 +2313,7 @@
              .buttonStyle(.plain)
  
              Menu {
@@ -16417,7 +16603,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                  Button("定时关闭") { showSleepTimer = true }
                  Button("添加到本地歌单") { showAddToLocalPlaylist = true }
                  customCoverActions
-@@ -2313,15 +2341,17 @@
+@@ -2313,15 +2355,17 @@
          let isSelected = vinylSelectedLyricIndex == index || (vinylIsDraggingLyrics && isFocused)
          let visualFocus = isFocused || isSelected
          let isActive = vinylCurrentLyricIndex == index
@@ -16444,7 +16630,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      Text(sonicoveTimeString(line.time))
                          .font(SonicoveFont.appFont(11, .semibold, .monospaced))
                          .foregroundStyle(albumArtistForeground.opacity(0.82))
-@@ -2340,15 +2370,15 @@
+@@ -2340,15 +2384,15 @@
              }
              if visualFocus, let translation = line.translation, !translation.isEmpty {
                  Text(translation)
@@ -16464,7 +16650,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          .blur(radius: visualFocus ? 0 : 0.7)
          .onTapGesture {
              scheduleVinylLyricSelection(index)
-@@ -2874,21 +2904,26 @@
+@@ -2874,21 +2918,26 @@
      /// 封面下歌词阅览：最多 5 行，跟随当前播放行自动滚动预览
      private var lyricPreviewBox: some View {
          let rows = lyricPreviewRows
@@ -16496,7 +16682,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                              .foregroundStyle(item.isCurrent ? albumPreviewForeground : albumPreviewDimForeground)
                              .lineLimit(1)
                              .minimumScaleFactor(0.7)
-@@ -2898,7 +2933,7 @@
+@@ -2898,7 +2947,7 @@
                  }
              }
          }
@@ -16505,7 +16691,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          .padding(.horizontal, 40)
          .contentShape(Rectangle())
          .onTapGesture { toggleLyrics() }
-@@ -4411,6 +4446,11 @@
+@@ -4411,6 +4460,11 @@
                      return vinylLayoutData[layoutPart.rawValue]
                          ?? VinylPlayerLayoutStore.defaultEntry(for: layoutPart)
                  case .classic:
@@ -16517,7 +16703,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      return layoutData[layoutPart.rawValue]
                          ?? PlayerLayoutStore.defaultEntry(for: layoutPart)
                  }
-@@ -4428,6 +4468,12 @@
+@@ -4428,6 +4482,12 @@
                  case .vinyl, .record:
                      vinylLayoutData[layoutPart.rawValue] = value
                  case .classic:
@@ -16530,7 +16716,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      layoutData[layoutPart.rawValue] = value
                  }
              }
-@@ -4437,12 +4483,14 @@
+@@ -4437,12 +4497,14 @@
      private var unifiedLayoutXRange: ClosedRange<CGFloat> {
          if layoutEditorUsesIPadLandscape && UIDevice.current.userInterfaceIdiom == .pad { return -300...300 }
          if layoutEditorStyle == .appleMusic { return -240...240 }
@@ -16545,7 +16731,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          return layoutYRange
      }
  
-@@ -5173,8 +5221,16 @@
+@@ -5173,8 +5235,16 @@
              cacheKey = "qq:\(song.qqMid ?? song.identityKey)"
          } else if song.source == .kuwo || song.source == .migu {
              cacheKey = "\(song.source.rawValue):\(song.id)"
@@ -16562,7 +16748,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
          }
          if let cached = LyricsCache.shared.value(for: cacheKey) {
              apply(LyricParser.parse(
-@@ -5202,6 +5258,12 @@
+@@ -5202,6 +5272,12 @@
              if let lrc = try? await AdditionalCatalogSearchAPI.lyric(for: song), !lrc.isEmpty {
                  apply(LyricParser.parse(lrc))
                  LyricsCache.shared.save(lyric: lrc, translation: nil, for: cacheKey)
@@ -16575,7 +16761,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
              }
          } else {
              if let (lrc, tlyric, yrc) = try? await NetEaseAPI.shared.lyricWithTranslation(id: song.id) {
-@@ -5608,6 +5670,8 @@
+@@ -5608,6 +5684,8 @@
      var tiltY: CGFloat = 0
      /// 歌词进度偏移（秒）：正数提前、负数延后
      var lyricOffset: CGFloat = 0
@@ -16584,7 +16770,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
      let onTapLine: (LyricLine) -> Void
  
      /// 长按歌词进入多选复制模式（可多选 / 全选复制）
-@@ -5842,10 +5906,11 @@
+@@ -5842,10 +5920,11 @@
                      radius: isCurrent ? glowRadius : 0
                  )
                  .blur(radius: blurRadius)
@@ -16599,7 +16785,7 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
              if let translationText, !translationText.isEmpty {
                  Text(translationText)
                      .font(SonicoveFont.appFont(size * 0.68, .regular))
-@@ -6676,12 +6741,19 @@
+@@ -6676,12 +6755,19 @@
      private var layoutCard: some View {
          settingCard("自定义布局") {
              Button {
@@ -19656,7 +19842,7 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
                  .zIndex(10)
          }
      }
-@@ -267,10 +272,14 @@
+@@ -267,10 +272,22 @@
                  .font(SonicoveFont.appFont(11))
                  .foregroundStyle(.white.opacity(0.5))
              HStack(spacing: 8) {
@@ -19670,10 +19856,18 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
 +                    SonicoveHaptics.tap()
 +                    showDownload = true
 +                }
++                metadataButton(title: "看 MV", icon: "play.rectangle") {
++                    guard let song else {
++                        ToastCenter.shared.show("当前没有正在播放的歌曲")
++                        return
++                    }
++                    SonicoveHaptics.tap()
++                    MusicVideoPresenter.shared.present(song: song)
++                }
              }
          }
          .frame(maxWidth: 400)
-@@ -281,11 +290,19 @@
+@@ -281,11 +298,19 @@
              Label(title, systemImage: icon)
                  .font(SonicoveFont.appFont(12, .semibold))
                  .foregroundStyle(.white.opacity(0.9))
@@ -19695,7 +19889,7 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
      }
  
      private var sourceName: String {
-@@ -306,12 +323,16 @@
+@@ -306,12 +331,16 @@
                  player.togglePlayMode()
              }
              .frame(maxWidth: .infinity)
@@ -19712,7 +19906,7 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
              Button {
                  withAnimation(.easeInOut(duration: 0.22)) {
                      showQueue.toggle()
-@@ -328,16 +349,20 @@
+@@ -328,16 +357,20 @@
              }
              .buttonStyle(RecordModePressButtonStyle())
                  .frame(maxWidth: .infinity)
@@ -19733,7 +19927,7 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
          }
          .foregroundStyle(.white)
      }
-@@ -424,7 +449,9 @@
+@@ -424,7 +457,9 @@
              lyrics: lyrics,
              primary: .white,
              secondary: .white.opacity(0.58),
@@ -19744,6 +19938,20 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
          ) { line in
              player.seekPrecisely(to: LyricTiming.seekTime(for: line, userOffset: 0))
          }
+@@ -443,6 +478,13 @@
+                             showQueue = false
+                         }
+                     }
++                }
++                Button("看 MV") {
++                    guard let song else {
++                        ToastCenter.shared.show("当前没有正在播放的歌曲")
++                        return
++                    }
++                    MusicVideoPresenter.shared.present(song: song)
+                 }
+                 Button("定时关闭", action: onSleepTimer)
+                 Button("添加到本地歌单", action: onAddToLocalPlaylist)
 diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackView.swift
 --- a/Sonicove/ReferencePlaybackView.swift
 +++ b/Sonicove/ReferencePlaybackView.swift
@@ -22345,8 +22553,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.135"
-+        CURRENT_PROJECT_VERSION: "135"
++        MARKETING_VERSION: "0.0.136"
++        CURRENT_PROJECT_VERSION: "136"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
