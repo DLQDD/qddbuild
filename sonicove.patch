@@ -10531,7 +10531,7 @@ new file mode 100644
 +                    }
 +                } else if abs(drift) > 0.18, player.timeControlStatus == .playing {
 +                    // 小偏差用 ±4% 轻微变速追平（MV 此时是静音）：画面连续不断流
-+                    let desired = 1 + max(-0.04, min(0.04, drift * 0.035))
++                    let desired = Float(1 + max(-0.04, min(0.04, drift * 0.035)))
 +                    if abs(player.rate - desired) > 0.003 { player.rate = desired }
 +                } else if abs(drift) <= 0.05, abs(player.rate - 1) > 0.0005 {
 +                    player.rate = 1
