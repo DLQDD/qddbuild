@@ -1,3 +1,4 @@
-/Users/runner/work/qddbuild/qddbuild/src/Sonicove/DiscoverView.swift:1019:13: error: switch must be exhaustive
+/Users/runner/work/qddbuild/qddbuild/src/Sonicove/MusicVideoPlayerView.swift:308:35: error: cannot convert value of type 'Float' to expected argument type 'Double'
+/Users/runner/work/qddbuild/qddbuild/src/Sonicove/MusicVideoPlayerView.swift:308:75: error: cannot assign value of type 'Double' to type 'Float'
 ** BUILD FAILED **
 The following build commands failed:
