@@ -1,4 +1,4 @@
-name: Build Sonicove IPA
+name: Build QDD IPA
 
 on:
   workflow_dispatch:
@@ -14,18 +14,16 @@ jobs:
       - name: Checkout build repo
         uses: actions/checkout@v4
 
-      - name: Fetch upstream source + apply patch
+      - name: Extract QDD source
         run: |
-          git clone --depth 1 https://github.com/xuni-xiaoyu/Sonicove.git src
+          mkdir -p src
+          unzip -q QDD-source.zip -d src
           cd src
-          (git fetch --depth 1 origin 54f2bd8b55f19066628fb4c1311decb2524f37c5 && git checkout -q 54f2bd8b55f19066628fb4c1311decb2524f37c5) || true
-          git apply --check ../sonicove.patch
-          git apply ../sonicove.patch
           if [ -f ../appicon-1024.png ]; then
-            cp ../appicon-1024.png Sonicove/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+            cp ../appicon-1024.png QDD/Assets.xcassets/AppIcon.appiconset/AppIcon.png
             echo "app icon replaced"
             # 引导页（欢迎页）里的 logo 也跟着换成新图标，不要再显示旧的卡通 logo
-            cp ../appicon-1024.png Sonicove/Assets.xcassets/OnboardingLogo.imageset/icon.png
+            cp ../appicon-1024.png QDD/Assets.xcassets/OnboardingLogo.imageset/icon.png
             echo "onboarding logo replaced"
           else
             echo "warning: appicon-1024.png not found, keep upstream icon"
@@ -33,15 +31,15 @@ jobs:
           # 高清平台图标（平台切换浮层 / 账号行 / 平台显示 / 同步歌单）
           for b in BrandNetease BrandQQ BrandKugou BrandKuwo BrandMigu BrandQishui; do
             if [ -f "../brand-$b.png" ]; then
-              mkdir -p "Sonicove/Assets.xcassets/$b.imageset"
-              cp "../brand-$b.png" "Sonicove/Assets.xcassets/$b.imageset/icon.png"
+              mkdir -p "QDD/Assets.xcassets/$b.imageset"
+              cp "../brand-$b.png" "QDD/Assets.xcassets/$b.imageset/icon.png"
               echo "brand icon replaced: $b"
             fi
           done
           # 启动页背景图：从奶黄换成和 App 背景一致的中性灰白/近黑（防止任何对 LaunchBackground 的残留引用）
           if [ -f "../launchbg-light.png" ] && [ -f "../launchbg-dark.png" ]; then
-            cp ../launchbg-light.png Sonicove/Assets.xcassets/LaunchBackground.imageset/launch-light.png
-            cp ../launchbg-dark.png Sonicove/Assets.xcassets/LaunchBackground.imageset/launch-dark.png
+            cp ../launchbg-light.png QDD/Assets.xcassets/LaunchBackground.imageset/launch-light.png
+            cp ../launchbg-dark.png QDD/Assets.xcassets/LaunchBackground.imageset/launch-dark.png
             echo "launch background replaced"
           fi
           echo "=== project.yml ==="
@@ -54,13 +52,13 @@ jobs:
         run: |
           cd src
           xcodegen generate
-          ls -la Sonicove.xcodeproj
+          ls -la QDD.xcodeproj
 
       - name: Build (unsigned)
         run: |
           set -o pipefail
           cd src
-          xcodebuild -project Sonicove.xcodeproj -scheme Sonicove -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee xcodebuild.log
+          xcodebuild -project QDD.xcodeproj -scheme QDD -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee xcodebuild.log
 
       - name: Upload full log
         if: always()
@@ -88,10 +86,10 @@ jobs:
           cd src
           ls -la build/Build/Products/Release-iphoneos/
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/Sonicove.app Payload/
-          zip -qry Sonicove-unsigned.ipa Payload
-          unzip -l Sonicove-unsigned.ipa | head -30
-          ls -la Sonicove-unsigned.ipa
+          cp -R build/Build/Products/Release-iphoneos/QDD.app Payload/
+          zip -qry QDD-unsigned.ipa Payload
+          unzip -l QDD-unsigned.ipa | head -30
+          ls -la QDD-unsigned.ipa
 
       - name: Package CarPlay (jailbreak, entitled) IPA
         if: success()
@@ -99,7 +97,7 @@ jobs:
           cd src
           rm -rf Payload
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/Sonicove.app Payload/
+          cp -R build/Build/Products/Release-iphoneos/QDD.app Payload/
           cat > carplay.entitlements <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -118,7 +116,7 @@ jobs:
           </dict>
           </plist>
           PLIST
-          APP=Payload/Sonicove.app
+          APP=Payload/QDD.app
           if [ -d "$APP/Frameworks" ]; then
             for f in "$APP"/Frameworks/*; do
               codesign --force --sign - "$f" || true
@@ -134,20 +132,20 @@ jobs:
           codesign --force --sign - --entitlements carplay.entitlements "$APP"
           echo "=== entitlements embedded ==="
           codesign -d --entitlements :- "$APP" || true
-          rm -f Sonicove-carplay.ipa
-          zip -qry Sonicove-carplay.ipa Payload
-          ls -la Sonicove-carplay.ipa
+          rm -f QDD-carplay.ipa
+          zip -qry QDD-carplay.ipa Payload
+          ls -la QDD-carplay.ipa
 
       - name: Commit IPA
         if: success()
         run: |
           mkdir -p ci-builds
-          cp src/Sonicove-unsigned.ipa ci-builds/Sonicove-unsigned.ipa
-          cp src/Sonicove-carplay.ipa ci-builds/Sonicove-carplay.ipa
+          cp src/QDD-unsigned.ipa ci-builds/QDD-unsigned.ipa
+          cp src/QDD-carplay.ipa ci-builds/QDD-carplay.ipa
           git config user.name "gh-bot"
           git config user.email "gh-bot@users.noreply.github.com"
-          git add -f ci-builds/Sonicove-unsigned.ipa
-          git add -f ci-builds/Sonicove-carplay.ipa
+          git add -f ci-builds/QDD-unsigned.ipa
+          git add -f ci-builds/QDD-carplay.ipa
           git commit -m "ci: build ipa [skip ci]" || true
           git push || true
 
