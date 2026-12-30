@@ -1,4 +1,4 @@
-/Users/runner/work/qddbuild/qddbuild/src/Sonicove/MusicVideoPlayerView.swift:308:35: error: cannot convert value of type 'Float' to expected argument type 'Double'
-/Users/runner/work/qddbuild/qddbuild/src/Sonicove/MusicVideoPlayerView.swift:308:75: error: cannot assign value of type 'Double' to type 'Float'
+/Users/runner/work/qddbuild/qddbuild/src/QDD/Components.swift:2314:51: error: use of 'QDDPullToRefresh' refers to instance method rather than struct 'QDDPullToRefresh' in module 'QDD'
+/Users/runner/work/qddbuild/qddbuild/src/QDD/Components.swift:2380:9: error: return type of instance method 'QDDPullToRefresh(threshold:action:)' requires that 'some View' conform to 'ViewModifier'
 ** BUILD FAILED **
 The following build commands failed:
