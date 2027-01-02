@@ -1,4 +1,3 @@
-/Users/runner/work/qddbuild/qddbuild/src/QDD/Components.swift:2314:51: error: use of 'QDDPullToRefresh' refers to instance method rather than struct 'QDDPullToRefresh' in module 'QDD'
-/Users/runner/work/qddbuild/qddbuild/src/QDD/Components.swift:2380:9: error: return type of instance method 'QDDPullToRefresh(threshold:action:)' requires that 'some View' conform to 'ViewModifier'
+/Users/runner/work/qddbuild/qddbuild/src/QDD/PlayerManager.swift:1869:46: error: 'nil' requires a contextual type
 ** BUILD FAILED **
 The following build commands failed:
