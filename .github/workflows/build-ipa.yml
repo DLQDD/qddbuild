@@ -17,6 +17,7 @@ jobs:
       - name: Extract QDD source
         run: |
           mkdir -p src
+          cat QDD-source.zip.part* > QDD-source.zip
           unzip -q QDD-source.zip -d src
           cd src
           if [ -f ../appicon-1024.png ]; then
